@@ -1,0 +1,7 @@
+# Compiled binaries and object files (do not submit binaries)
+doc_sim
+src/*.o
+*.o
+
+# Large Nsight Compute binary profiles (>100 MB); text summaries (results/ncu_*.log) are kept
+results/*.ncu-rep
