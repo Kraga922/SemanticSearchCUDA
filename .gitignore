@@ -1,7 +1,10 @@
 # Compiled binaries and object files (do not submit binaries)
 doc_sim
+gemm_bench
 src/*.o
 *.o
+claude.md
+fp_port
 
 # Large Nsight Compute binary profiles (>100 MB); text summaries (results/ncu_*.log) are kept
 results/*.ncu-rep
