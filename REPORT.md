@@ -57,10 +57,10 @@ Correctness is enforced **before** timing any kernel: if a kernel fails, timing 
 | `warptile` (V6) | `2.069e-07` / — | `3.098e-07` / `3.098e-07` | `3.508e-07` / — | `3.510e-07` | PASS |
 | `hybrid` (V7) | `2.069e-07` / — | `3.098e-07` / `3.098e-07` | `3.508e-07` / — | `3.510e-07` | PASS |
 
-The V5–V7 rows come from L4 job `54473205`: the quick check in `results/sbatch_job54473205.out` and the 1-/2-GPU runs in `results/multigpu_job54473205.log`. They also passed the unseen ragged size `513x12345x257` with seed `1` (`2.875e-07`) and seed `42` (`2.871e-07`). In that job, `make test` stopped before running any check: `scripts/run_correctness.sh` had Windows CRLF line endings (`set: pipefail: invalid option name`, `results/sbatch_job54473205.err`). The scripts are now LF and `.gitattributes` keeps them that way. The cells marked — (seed 2 at `97x211x131` and `4096x32768x384`) come from the next `make test` run. `gemm_bench` also checked every tile configuration of the shared V6/V7 template (34 configurations) against the FP64 reference at 3 sizes, and all passed (`results/gemm_bench.log`).
+The V5–V7 rows come from L4 job `54473205`: the quick check in `results/run2/sbatch_job54473205.out` and the 1-/2-GPU runs in `results/run2/multigpu.log`. They also passed the unseen ragged size `513x12345x257` with seed `1` (`2.875e-07`) and seed `42` (`2.871e-07`). In that job, `make test` stopped before running any check: `scripts/run_correctness.sh` had Windows CRLF line endings (`set: pipefail: invalid option name`, `results/run2/sbatch_job54473205.err`). The scripts are now LF and `.gitattributes` keeps them that way. The cells marked — (seed 2 at `97x211x131` and `4096x32768x384`) come from the next `make test` run. `gemm_bench` also checked every tile configuration of the shared V6/V7 template (34 configurations) against the FP64 reference at 3 sizes, and all passed (`results/run2/gemm_bench.log`).
 
-- **Memory safety (`results/sanitizer_memcheck.log`):** `compute-sanitizer --tool memcheck ./doc_sim --Q 97 --D 211 --K 131 --kernel all --reps 3 --warmup 1` passed all 5 kernels with **`ERROR SUMMARY: 0 errors`**. In job `54473205`, the same check with `--gpus 2` covered all 8 kernels including V5–V7 and also reported **`ERROR SUMMARY: 0 errors`** (`results/multigpu_job54473205.log`). V7 adds double-buffered shared memory, so all template configurations were also run under `compute-sanitizer --tool racecheck` (on an RTX 3070 during development), with `0` hazards.
-- **Failure detection (`results/correctness.log`):** Running with `--inject-bug` zeroes the last 7 columns of $S$ on the GPU (`corrupt_last_cols_kernel`), yielding `rel_err = 1.210245e-02` ($121\times$ above tolerance), printing `check detected injected bug`, and exiting with code `1`. Removing `--inject-bug` restores clean `PASS`.
+- **Memory safety (`results/run1/sanitizer_memcheck.log`):** `compute-sanitizer --tool memcheck ./doc_sim --Q 97 --D 211 --K 131 --kernel all --reps 3 --warmup 1` passed all 5 kernels with **`ERROR SUMMARY: 0 errors`**. In job `54473205`, the same check with `--gpus 2` covered all 8 kernels including V5–V7 and also reported **`ERROR SUMMARY: 0 errors`** (`results/run2/multigpu.log`). V7 adds double-buffered shared memory, so all template configurations were also run under `compute-sanitizer --tool racecheck` (on an RTX 3070 during development), with `0` hazards.
+- **Failure detection (`results/run1/correctness.log`):** Running with `--inject-bug` zeroes the last 7 columns of $S$ on the GPU (`corrupt_last_cols_kernel`), yielding `rel_err = 1.210245e-02` ($121\times$ above tolerance), printing `check detected injected bug`, and exiting with code `1`. Removing `--inject-bug` restores clean `PASS`.
 
 ---
 
@@ -78,7 +78,7 @@ The $10^{-4}$ tolerance is well justified: converting L2-normalized inputs from 
 
 ## 6. Optimization Log (`Q=1000, D=50000, K=384, seed=1`)
 
-All timings were collected with `cudaEvent_t` (`cudaDeviceSynchronize()` before reading), `5` warmups, and `15` repetitions (`results/benchmarks.csv`). Compiler flags were identical across all versions.
+All timings were collected with `cudaEvent_t` (`cudaDeviceSynchronize()` before reading), `5` warmups, and `15` repetitions (`results/run1/benchmarks.csv`). Compiler flags were identical across all versions.
 
 | Version | Optimization | Hypothesis | Before (ms) | After (ms) | Incremental / Cumulative Speedup | Correctness | Explanation |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -91,7 +91,7 @@ All timings were collected with `cudaEvent_t` (`cudaDeviceSynchronize()` before 
 | V6 | `warptile` (`64x32` warp tile, port of Lab 3 v4) | A `64x32` warp footprint needs 4 instead of 6 shared wavefronts per 2048 FMAs, so it should relieve shared-memory bandwidth. | 5.0893 | 4.6019 | 1.11x / 38.13x | PASS | **No real gain.** At fixed `ncu` clocks it is `2%` slower (`3.74 -> 3.83 ms`). V5 was already DRAM-bound, so the shared-memory saving had nothing to speed up (Section 12). |
 | V7 | `hybrid` (`256x128`, warp tile + reg tile + float4 + 2-stage smem) | D_T is re-streamed from DRAM once per block row. Doubling `BM` halves that traffic, and double buffering hides the barrier stalls of 1 block/SM. | 4.6019 | **3.7745** | 1.22x / **46.49x** | PASS | DRAM traffic `0.95 -> 0.58 GB`, DRAM `82.84% -> 59.35%`, SM `56.32% -> 69.54%`, IPC `2.82`, FMA pipe `60.6%`. `ncu`: `3.83 -> 3.27 ms`. |
 
-V5–V7 timings come from the 1-GPU rows of L4 job `54473205` (`results/multigpu_job54473205.csv`). They use the same `doc_sim` cudaEvent method (`warmup=5`, `reps=15`), and that job also reproduced V0–V4 to within `1%` (e.g. `coarsened` `22.9960` vs `22.9808 ms`). Near peak FP32 load the 72 W L4 lowers its clock, so V5–V7 show large IQRs (`0.91–1.28 ms`; minima `3.64 / 3.73 / 3.13 ms`). The `ncu` durations, measured at locked clocks (`1.35 GHz`: `3.74 / 3.83 / 3.27 ms`), give the controlled comparison, and they confirm the ordering V7 < V5 ≈ V6.
+V5–V7 timings come from the 1-GPU rows of L4 job `54473205` (`results/run2/multigpu.csv`). They use the same `doc_sim` cudaEvent method (`warmup=5`, `reps=15`), and that job also reproduced V0–V4 to within `1%` (e.g. `coarsened` `22.9960` vs `22.9808 ms`). Near peak FP32 load the 72 W L4 lowers its clock, so V5–V7 show large IQRs (`0.91–1.28 ms`; minima `3.64 / 3.73 / 3.13 ms`). The `ncu` durations, measured at locked clocks (`1.35 GHz`: `3.74 / 3.83 / 3.27 ms`), give the controlled comparison, and they confirm the ordering V7 < V5 ≈ V6.
 
 ---
 
@@ -106,7 +106,7 @@ V5–V7 timings come from the 1-GPU rows of L4 job `54473205` (`results/multigpu
 | `1000x50000x384` (default) | 174.5377 | 47.4235 (3.68x) | 31.0333 (5.62x) | **22.9808 (7.59x)** | 80.5858 (2.17x) | 33.6968 (`coarsened`) | 528.00x / 108.39x |
 | `4096x32768x384` (large) | 462.0933 | 88.4061 (5.23x) | 79.6119 (5.80x) | **55.9053 (8.27x)** | 208.1966 (2.22x) | 76.3462 (`coarsened`) | 557.32x / 120.47x |
 
-**V5–V7 on the L4 (job `54473205`, 1 GPU, `results/multigpu_job54473205.csv`):**
+**V5–V7 on the L4 (job `54473205`, 1 GPU, `results/run2/multigpu.csv`):**
 
 | Size (`Q x D x K`) | `baseline` (ms) | `coarsened` (ms, vs V0) | `regtile` (ms, vs V0) | `warptile` (ms, vs V0) | `hybrid` (ms, vs V0) | Best E2E (ms) | Best E2E vs CPU (1T / OMP 4t) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -141,7 +141,7 @@ For `Q=1000, D=50000, K=384`:
 
 ## 9. Achieved Bandwidth and Computational Throughput
 
-From `results/benchmarks.csv` and `results/ncu_summary.log` against NVIDIA L4 peaks (`300.05 GB/s` DRAM peak, `30,300 GFLOP/s` FP32 peak) and the measured D2D `cudaMemcpyAsync` copy ceiling (`230.56 GB/s`, `76.85%` of peak):
+From `results/run1/benchmarks.csv` and `results/run1/ncu_summary.log` against NVIDIA L4 peaks (`300.05 GB/s` DRAM peak, `30,300 GFLOP/s` FP32 peak) and the measured D2D `cudaMemcpyAsync` copy ceiling (`230.56 GB/s`, `76.85%` of peak):
 
 | Kernel | Median (ms) | GFLOP/s (% L4 Peak) | Min-Bytes BW (GB/s, % Peak / % Copy Ceiling) | `ncu` Measured DRAM BW (GB/s, % Peak) | Standalone Transpose BW |
 | --- | --- | --- | --- | --- | --- |
@@ -154,7 +154,7 @@ From `results/benchmarks.csv` and `results/ncu_summary.log` against NVIDIA L4 pe
 | `warptile` | 4.6019 | 8344.46 (27.54%) | 60.48 (20.16% / 26.32%) | 248.30 (82.84%) | 219.30 GB/s (73.09%) |
 | `hybrid` | **3.7745** | **10173.63 (33.58%)** | 73.74 (24.58% / 32.08%) | 177.88 (59.35%) | 219.30 GB/s (73.09%) |
 
-The V5–V7 rows come from job `54473205` (`results/multigpu_job54473205.csv`, `results/ncu_{regtile,warptile,hybrid}.log`). The `30.3 TFLOP/s` FP32 peak assumes the `2.04 GHz` boost clock. Under sustained FP32 load the L4 runs much lower, and `ncu` profiles at `1.35 GHz`, where the peak is $58 \times 128 \times 2 \times 1.35\text{ GHz} = 20.0\text{ TFLOP/s}$. Measured against that clock, `ncu` reports `hybrid` at **`60%`** of FP32 peak (`38.4 GFLOP / 3.27 ms = 11.7 TFLOP/s`), `regtile` at `53%` and `warptile` at `50%`. On two GPUs, where each L4 runs half the work at a higher clock, `hybrid` reaches `23.35 TFLOP/s` aggregate (Section 14).
+The V5–V7 rows come from job `54473205` (`results/run2/multigpu.csv`, `results/run2/ncu_{regtile,warptile,hybrid}.log`). The `30.3 TFLOP/s` FP32 peak assumes the `2.04 GHz` boost clock. Under sustained FP32 load the L4 runs much lower, and `ncu` profiles at `1.35 GHz`, where the peak is $58 \times 128 \times 2 \times 1.35\text{ GHz} = 20.0\text{ TFLOP/s}$. Measured against that clock, `ncu` reports `hybrid` at **`60%`** of FP32 peak (`38.4 GFLOP / 3.27 ms = 11.7 TFLOP/s`), `regtile` at `53%` and `warptile` at `50%`. On two GPUs, where each L4 runs half the work at a higher clock, `hybrid` reaches `23.35 TFLOP/s` aggregate (Section 14).
 
 Notice why `coalesced` hits `286.92 GB/s` (above the `230.05 GB/s` D2D copy ceiling, which performs simultaneous reads and writes of `256 MiB`) yet achieves only `2.58%` of FP32 peak: its arithmetic intensity (`~3.08 FLOP/B`) lies deep in the memory-bound region below the L4's `101 FLOP/B` roofline ridge point. Raising AI to `12.06 FLOP/B` in `coarsened` lifts achieved FP32 compute to `1642.07 GFLOP/s` (`1937.50 GFLOP/s` in `ncu`), while remaining below the `101 FLOP/B` ridge point and paced by shared-memory/DRAM + SM execution (`74.47%` of peak SM/memory pipe).
 
@@ -162,7 +162,7 @@ Notice why `coalesced` hits `286.92 GB/s` (above the `230.05 GB/s` D2D copy ceil
 
 ## 10. Theoretical Occupancy Analysis
 
-Queried L4 device limits (`./doc_sim --props`, `results/correctness.log`): `58` SMs, `1536` max threads/SM (`48` warps/SM, warp size `32`), `1024` max threads/block, `65,536` registers/SM & per block, `102,400 B` shared memory/SM (`49,152 B` default/block), and `16` blocks/SM max. Using `ptxas -v` (`results/ptxas_verbose.log`):
+Queried L4 device limits (`./doc_sim --props`, `results/run1/correctness.log`): `58` SMs, `1536` max threads/SM (`48` warps/SM, warp size `32`), `1024` max threads/block, `65,536` registers/SM & per block, `102,400 B` shared memory/SM (`49,152 B` default/block), and `16` blocks/SM max. Using `ptxas -v` (`results/run1/ptxas_verbose.log`):
 
 | Kernel | Block (`Warps/Blk`) | Regs/Thr (`Regs/Blk`) | Smem/Blk | Max Blks (Thr / Reg / Smem) | Active Blks/SM (`Warps/SM`) | Theoretical Occ (`Warps/48`) | Achieved Occ (`ncu`) | Limiting Resource |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -175,7 +175,7 @@ Queried L4 device limits (`./doc_sim --props`, `results/correctness.log`): `58` 
 | `warptile` | 256 (8) | 115 (29,440) | 8,320 B | 6 / 2 / 7 | 2 (16) | **33.3%** | 33.15% | Registers |
 | `hybrid` | 512 (16) | 128 (65,536) | 24,832 B | 3 / 1 / 1 | 1 (16) | **33.3%** | 33.32% | Registers (`128 × 512` = whole RF) & smem (2 stages) |
 
-V5–V7 registers come from `results/ptxas_verbose_job54473205.log` (float4 path, `0` spills), and block limits and achieved occupancy from `results/ncu_*.log`. `warptile`/`hybrid` use `__launch_bounds__(threads, 512/threads)` to cap registers at 128/thread. These three kernels run at half the occupancy of `coarsened` (`33.3%` vs `66.7%`) yet are `4.5–6.1x` faster. Each thread keeps 64 independent accumulators, so instruction-level parallelism replaces warp-level parallelism: executed IPC is `2.41–2.82` vs `0.97`. `ncu` still notes that 4 warps/scheduler limit latency hiding, which is why `hybrid` (1 block/SM) needs double buffering to avoid idling at every `__syncthreads`.
+V5–V7 registers come from `results/run2/ptxas_verbose.log` (float4 path, `0` spills), and block limits and achieved occupancy from `results/run2/ncu_*.log`. `warptile`/`hybrid` use `__launch_bounds__(threads, 512/threads)` to cap registers at 128/thread. These three kernels run at half the occupancy of `coarsened` (`33.3%` vs `66.7%`) yet are `4.5–6.1x` faster. Each thread keeps 64 independent accumulators, so instruction-level parallelism replaces warp-level parallelism: executed IPC is `2.41–2.82` vs `0.97`. `ncu` still notes that 4 warps/scheduler limit latency hiding, which is why `hybrid` (1 block/SM) needs double buffering to avoid idling at every `__syncthreads`.
 
 High occupancy (`100%`) did not make `baseline` fast because warps stalled on uncoalesced global loads; `coarsened` (`66.7%` theoretical, `65.13%` achieved) ran `7.70x` faster because 32 warps/SM plus 4-way FMA ILP hid shared-memory latency. Only when `miss` collapsed occupancy to `16.7%` (8 warps/SM) with heavy spilling did occupancy starve the SMs.
 
@@ -183,13 +183,13 @@ High occupancy (`100%`) did not make `baseline` fast because warps stalled on un
 
 ## 11. Bottleneck Identification (Nsight Compute Evidence)
 
-From `ncu --set full` (`results/ncu_summary.log`):
+From `ncu --set full` (`results/run1/ncu_summary.log`):
 - **`baseline` — Memory-bound (L1/TEX sector amplification):** `Memory Throughput = 97.28%` and `L1/TEX Cache Throughput = 97.30%`, while `DRAM Throughput = 34.95%` (`104.76 GB/s`) and `SM Throughput = 11.84%` (`IPC = 0.11`). Stride-`K` reads of `D` saturate the L1/TEX LSU pipeline with wasted cache sectors.
 - **`coalesced` — Memory-bound (DRAM bandwidth ceiling):** Transposing `D -> D_T` drops `L1/TEX` to `52.89%`, shifting the bottleneck directly to off-chip DRAM at **`95.72%` DRAM Throughput (`286.92 GB/s`)** while SM utilization rises to `52.88%` (`IPC = 0.74`).
 - **`tiled` — Balanced SM & shared-memory LSU pipe:** Shared-memory reuse cuts DRAM utilization to `41.26%`, moving both `SM Throughput` and `Memory/L1/TEX` to **`80.49%` / `80.80%`** (`IPC = 0.76`).
 - **`coarsened` — Well-balanced SM & memory/shared-memory:** Cutting shared loads per FMA from `2.0` to `1.25` raises `Executed IPC` to **`0.97`** with `SM = 74.47%`, `Memory = 74.47%`, `L1/TEX = 74.72%`, `DRAM = 56.64%`, and `0` spills (`ncu` note: *"Compute and Memory are well-balanced"*).
 
-From `results/ncu_{regtile,warptile,hybrid}.log` (job `54473205`, same `ncu --set full` settings, `1000x50000x384`):
+From `results/run2/ncu_{regtile,warptile,hybrid}.log` (job `54473205`, same `ncu --set full` settings, `1000x50000x384`):
 - **`regtile` — DRAM-bound:** Register tiling removes the shared-memory bottleneck (`L1/TEX` `74.72% -> 52.54%`) and raises `Executed IPC` to **`2.41`** (`SM = 59.76%`). DRAM then becomes the limiter at **`84.89%` (`254.45 GB/s`)**. `ncu`: *"utilizing greater than 80.0% ... Start by analyzing DRAM"*.
 - **`warptile` — Still DRAM-bound:** `DRAM = 82.84%`, `L1/TEX = 50.04%`, `SM = 56.32%`, `IPC = 2.27`. The smaller warp footprint lowers shared-memory traffic, but that was no longer the bottleneck, so runtime did not improve (Section 12).
 - **`hybrid` — Compute-bound (FMA pipe):** The `256`-row tile cuts DRAM to **`59.35%`** (`177.88 GB/s`) and moves the bottleneck onto the SM: `SM = 69.54%`, `Executed IPC = 2.82`, `L1/TEX = 58.52%`. `ncu`: *"Compute is more heavily utilized than Memory"* and *"FMA is the highest-utilized pipeline (60.6%)"*. The top remaining stall is *"not selected"* (2.3 cycles/warp), a sign that issue bandwidth, not memory, is now the limit.
@@ -209,13 +209,13 @@ An aggressive-coarsening sweep on the L4 (`1000x50000x384`, documented in `src/k
 
 **Two more changes that did not help (job `54473205`):**
 - **Warp tiling alone (`warptile`, V6).** Porting the Lab 3 v4 warp-tiled kernel cut the shared-memory wavefronts per FMA by `1.5x` (`L1/TEX` `52.54% -> 50.04%`). At locked `ncu` clocks, however, it ran `2%` *slower* than `regtile` (`3.74 -> 3.83 ms`), and `gemm_bench` (`5.25` vs `5.12 ms`) and `doc_sim` (`5.09` vs `4.60 ms`) agree to within their IQRs. The hypothesis targeted shared-memory bandwidth, but `ncu` showed `regtile` was already DRAM-bound (`84.89%`). Profiling the actual bottleneck first redirected the next step (V7) to DRAM traffic.
-- **Double buffering with `BK=16`.** On a `128x128` tile, two shared-memory stages at `BK=16` need 16 staging registers per thread. Under the 128-register cap they spill (`104–176 B`), making the kernel **`20%` slower** (`5.06 -> 6.08 ms`; `4096x32768x384`: `13.61 -> 16.75 ms`, `results/gemm_bench.log`). Double buffering helped only where it fit without spills (`BK=8`), and mainly at 1 block/SM, where no second block can hide a barrier.
+- **Double buffering with `BK=16`.** On a `128x128` tile, two shared-memory stages at `BK=16` need 16 staging registers per thread. Under the 128-register cap they spill (`104–176 B`), making the kernel **`20%` slower** (`5.06 -> 6.08 ms`; `4096x32768x384`: `13.61 -> 16.75 ms`, `results/run2/gemm_bench.log`). Double buffering helped only where it fit without spills (`BK=8`), and mainly at 1 block/SM, where no second block can hide a barrier.
 
 ---
 
 ## 13. Library Comparison (cuBLAS) and Tile-Size Sweep
 
-`bench/gemm_bench.cu` is a separate tool, not part of `doc_sim`. It runs the hand-written kernels and cuBLAS `cublasSgemm` (`12.8.4`, strict FP32: `CUBLAS_DEFAULT_MATH` and `CUBLAS_PEDANTIC_MATH`, `NVIDIA_TF32_OVERRIDE=0`) on the same data, after checking each result against the FP64 reference. It also sweeps the V6/V7 template: an 18-configuration grid ($BM \times BN \in$ {`64x64`, `128x64`, `64x128`, `128x128`, `256x128`, `128x256`} × $BK \in \{4,8,16\}$), plus a 16-configuration "combo" group that crosses lane layout (`wt` warp tile vs `rt` `regtile` split) with 1 vs 2 shared-memory stages (`_db`). Results are medians over `15` reps after `5` warmups (`results/gemm_bench.log`/`.csv`, job `54473205`):
+`bench/gemm_bench.cu` is a separate tool, not part of `doc_sim`. It runs the hand-written kernels and cuBLAS `cublasSgemm` (`12.8.4`, strict FP32: `CUBLAS_DEFAULT_MATH` and `CUBLAS_PEDANTIC_MATH`, `NVIDIA_TF32_OVERRIDE=0`) on the same data, after checking each result against the FP64 reference. It also sweeps the V6/V7 template: an 18-configuration grid ($BM \times BN \in$ {`64x64`, `128x64`, `64x128`, `128x128`, `256x128`, `128x256`} × $BK \in \{4,8,16\}$), plus a 16-configuration "combo" group that crosses lane layout (`wt` warp tile vs `rt` `regtile` split) with 1 vs 2 shared-memory stages (`_db`). Results are medians over `15` reps after `5` warmups (`results/run2/gemm_bench.log`/`.csv`, job `54473205`):
 
 | Size | `coarsened` | `regtile` | `warptile` | `hybrid` | Best template config | cuBLAS SGEMM | `hybrid` / best vs cuBLAS |
 | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
@@ -237,7 +237,7 @@ An aggressive-coarsening sweep on the L4 (`1000x50000x384`, documented in `src/k
 
 Using `--gpus 2` (`src/main.cu`, `scripts/run_multigpu.sh`), query rows $Q$ are partitioned evenly across 2 NVIDIA L4 GPUs (`c0606a-s11`, Slurm job `53890700`) while $D$ is replicated on each GPU, and both GPUs execute concurrently via OpenMP host threads (`num_threads(2)`) and per-GPU CUDA streams.
 
-- **2-GPU Correctness & Memory Safety:** All 5 kernels passed `97x211x131` (`2.069e-07`), `1000x5000x300` (`3.098e-07`), unseen `513x12345x257, seed=42` (`2.871e-07`), `1000x50000x384` (`3.510e-07`), and `4096x32768x384` (`3.508e-07`), and `compute-sanitizer --tool memcheck` on `97x211x131` with `--gpus 2` reported **`ERROR SUMMARY: 0 errors`** (`results/multigpu.log`).
+- **2-GPU Correctness & Memory Safety:** All 5 kernels passed `97x211x131` (`2.069e-07`), `1000x5000x300` (`3.098e-07`), unseen `513x12345x257, seed=42` (`2.871e-07`), `1000x50000x384` (`3.510e-07`), and `4096x32768x384` (`3.508e-07`), and `compute-sanitizer --tool memcheck` on `97x211x131` with `--gpus 2` reported **`ERROR SUMMARY: 0 errors`** (`results/run1/multigpu.log`).
 
 | Workload | Kernel | `T1` Kernel (ms) | `T2` Kernel (ms) | Kernel Speedup | Kernel Eff. | `T1` E2E (ms) | `T2` E2E (ms) | E2E Speedup | E2E Eff. | Comm. Fraction |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -248,7 +248,7 @@ Using `--gpus 2` (`src/main.cu`, `scripts/run_multigpu.sh`), query rows $Q$ are 
 
 Kernel compute scales linearly (**1.98x–2.01x**, reaching `3.71 TFLOP/s` aggregate on `4096x32768x384` and **184.41x** E2E speedup vs. 4-thread OpenMP CPU), while PCIe `H2D + D2H` communication (`50.90%–58.16%` of E2E time on 2 GPUs due to replicating `D`) limits E2E scaling efficiency to `68.0%–78.1%`.
 
-**V5–V7 on 2 GPUs (job `54473205`, node `c1105a-s13`, `results/multigpu_job54473205.csv`/`.log`).** On 2 GPUs the three new kernels passed every size the earlier run used (`97x211x131` `2.069e-07`, `1000x5000x300` seed 2 `3.098e-07`, `513x12345x257` seed 42 `2.871e-07`, `1000x50000x384` `3.510e-07`, `4096x32768x384` `3.508e-07`). The 2-GPU memcheck covering all 8 kernels reported `ERROR SUMMARY: 0 errors`.
+**V5–V7 on 2 GPUs (job `54473205`, node `c1105a-s13`, `results/run2/multigpu.csv`/`.log`).** On 2 GPUs the three new kernels passed every size the earlier run used (`97x211x131` `2.069e-07`, `1000x5000x300` seed 2 `3.098e-07`, `513x12345x257` seed 42 `2.871e-07`, `1000x50000x384` `3.510e-07`, `4096x32768x384` `3.508e-07`). The 2-GPU memcheck covering all 8 kernels reported `ERROR SUMMARY: 0 errors`.
 
 | Workload | Kernel | `T1` Kernel (ms) | `T2` Kernel (ms) | Kernel Speedup | Kernel Eff. | `T1` E2E (ms) | `T2` E2E (ms) | E2E Speedup | E2E Eff. | Comm. Fraction |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -265,7 +265,7 @@ Kernel compute scales linearly (**1.98x–2.01x**, reaching `3.71 TFLOP/s` aggre
 
 ## 15. Reproducibility, Group Contributions, and AI Disclosure
 
-- **Reproducibility:** Run `make test` (`scripts/run_correctness.sh`), `bash scripts/run_benchmarks.sh`, and (on 2+ GPUs) `bash scripts/run_multigpu.sh` with CUDA `12.8+`. `make bench && NVIDIA_TF32_OVERRIDE=0 ./gemm_bench` runs the cuBLAS comparison and the sweep. `sbatch scripts/sbatch_script.sh` runs every step on a HiPerGator L4 node, including `ptxas -v` and the `ncu` profiles of V5–V7. All raw logs and CSVs are preserved under `results/`. The V5–V7 artifacts are `results/sbatch_job54473205.{out,err}`, `results/multigpu_job54473205.{csv,log}`, `results/gemm_bench.{csv,log}`, `results/ncu_{regtile,warptile,hybrid}.log` and `results/ptxas_verbose_job54473205.log`.
+- **Reproducibility:** Run `make test` (`scripts/run_correctness.sh`), `bash scripts/run_benchmarks.sh`, and (on 2+ GPUs) `bash scripts/run_multigpu.sh` with CUDA `12.8+`. `make bench && NVIDIA_TF32_OVERRIDE=0 ./gemm_bench` runs the cuBLAS comparison and the sweep. `sbatch scripts/sbatch_script.sh` runs every step on a HiPerGator L4 node, including `ptxas -v` and the `ncu` profiles of V5–V7. All raw logs and CSVs are preserved under `results/`. The V5–V7 artifacts are `results/run2/sbatch_job54473205.{out,err}`, `results/run2/multigpu.{csv,log}`, `results/run2/gemm_bench.{csv,log}`, `results/run2/ncu_{regtile,warptile,hybrid}.log` and `results/run2/ptxas_verbose.log`.
 - **Group Contribution Statement:** Krishiv Agarwal did all work up to the initial submission build:
   - the problem choice and data generator
   - the FP64 CPU reference and the correctness check

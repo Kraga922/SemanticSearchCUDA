@@ -3,7 +3,7 @@ doc_sim
 gemm_bench
 src/*.o
 *.o
-claude.md
+results\run2L4
 fp_port
 
 # Large Nsight Compute binary profiles (>100 MB); text summaries (results/ncu_*.log) are kept
