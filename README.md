@@ -188,12 +188,12 @@ Measured on NVIDIA L4 (`c0604a-s6`, Slurm job `53436421`, 4-core CPU host with `
 | Device / Compute Capability | NVIDIA L4 (`8.9`) | `c0606a-s11` |
 | SM Count / L2 Size | 58 SMs / 48.00 MiB | 1536 max threads/SM, 22.03 GiB VRAM |
 | Theoretical Memory BW | 300.05 GB/s | 6251.00 MHz × 192-bit bus |
-| Measured D2D Copy Ceiling | 230.56 GB/s | 76.85% of 300 GB/s peak (from `results/benchmarks.csv`) |
+| Measured D2D Copy Ceiling | 230.56 GB/s | 76.85% of 300 GB/s peak (from `results/run1/benchmarks.csv`) |
 | CUDA Runtime / Driver | 12.8 / 13.2 | Driver 580.178.04 |
 
 ### Default L4 Kernel Performance (`Q=1000, D=50000, K=384, seed=1`, `warmup=5, reps=15`)
 
-From [results/benchmarks.csv](results/benchmarks.csv). CPU reference (`subset` 256 of 1000 rows): estimated full-Q 1T = `17792.0 ms`, OMP (4 threads) = `3652.41 ms`.
+From [results/run1/benchmarks.csv](results/run1/benchmarks.csv). CPU reference (`subset` 256 of 1000 rows): estimated full-Q 1T = `17792.0 ms`, OMP (4 threads) = `3652.41 ms`.
 
 | Kernel | Check (`rel_err`) | Kernel Median (ms) | Kernel IQR (ms) | Speedup vs Baseline | E2E Median (ms) | E2E vs CPU (1T / OMP) | Achieved GFLOP/s (% L4) | Min-Bytes BW (GB/s, % Peak / % Copy) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -231,7 +231,7 @@ From [results/benchmarks.csv](results/benchmarks.csv). CPU reference (`subset` 2
 
 ### Nsight Compute & `ptxas -v` Profiling (`Q=1000, D=50000, K=384`)
 
-Profiled with `ncu --set full --launch-skip 2 --launch-count 1` ([results/ncu_summary.log](results/ncu_summary.log)) and `nvcc --ptxas-options=-v` ([results/ptxas_verbose.log](results/ptxas_verbose.log)).
+Profiled with `ncu --set full --launch-skip 2 --launch-count 1` ([results/run1/ncu_summary.log](results/run1/ncu_summary.log)) and `nvcc --ptxas-options=-v` ([results/run1/ptxas_verbose.log](results/run1/ptxas_verbose.log)).
 
 | Kernel | Regs/Thr | Spills (S/L) | Smem/Blk | Theo. Occ | Ach. Occ | SM (%) | Mem (%) | DRAM (%) | L1/TEX (%) | DRAM BW (GB/s) | Limiting Resource |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -243,9 +243,9 @@ Profiled with `ncu --set full --launch-skip 2 --launch-count 1` ([results/ncu_su
 
 ### Multi-GPU Strong Scaling (Optional Extension — Verified on 2× NVIDIA L4)
 
-Measured on `c0606a-s11` (Slurm job `53890700`, 2× NVIDIA L4) via `bash scripts/run_multigpu.sh` ([results/multigpu.csv](results/multigpu.csv), [results/multigpu.log](results/multigpu.log)). Query rows $Q$ are partitioned evenly across $p$ GPUs (`q_local = Q / p + (g < Q % p ? 1 : 0)`), $D$ is replicated per GPU, and each GPU computes its $q_{\text{local}} \times D$ output slice concurrently via OpenMP host threads and per-GPU streams.
+Measured on `c0606a-s11` (Slurm job `53890700`, 2× NVIDIA L4) via `bash scripts/run_multigpu.sh` ([results/run1/multigpu.csv](results/run1/multigpu.csv), [results/run1/multigpu.log](results/run1/multigpu.log)). Query rows $Q$ are partitioned evenly across $p$ GPUs (`q_local = Q / p + (g < Q % p ? 1 : 0)`), $D$ is replicated per GPU, and each GPU computes its $q_{\text{local}} \times D$ output slice concurrently via OpenMP host threads and per-GPU streams.
 
-- **2-GPU correctness & memory safety:** All 5 kernels passed on `97x211x131` (`rel_err = 2.069103e-07`), `1000x5000x300` (`3.097584e-07`), `513x12345x257, seed=42` (`2.871352e-07`), `1000x50000x384` (`3.510368e-07`), and `4096x32768x384` (`3.507510e-07`). `compute-sanitizer --tool memcheck` on `97x211x131` with `--gpus 2` reported **`ERROR SUMMARY: 0 errors`** ([results/multigpu.log](results/multigpu.log)).
+- **2-GPU correctness & memory safety:** All 5 kernels passed on `97x211x131` (`rel_err = 2.069103e-07`), `1000x5000x300` (`3.097584e-07`), `513x12345x257, seed=42` (`2.871352e-07`), `1000x50000x384` (`3.510368e-07`), and `4096x32768x384` (`3.507510e-07`). `compute-sanitizer --tool memcheck` on `97x211x131` with `--gpus 2` reported **`ERROR SUMMARY: 0 errors`** ([results/run1/multigpu.log](results/run1/multigpu.log)).
 
 #### Strong Scaling (`1 GPU` vs `2 GPUs`, Fixed Workload)
 
@@ -282,7 +282,7 @@ For `Q=1000, D=50000, K=384`:
 
 ### Theoretical Occupancy Analysis (Queried L4 Limits)
 
-From `./doc_sim --props` ([results/correctness.log](results/correctness.log)), each NVIDIA L4 SM has `1536` max resident threads (`48` warps/SM, warp size `32`), `65,536` 32-bit registers/SM (`65,536` max/block), `102,400 B` (`100.0 KiB`) shared memory/SM (`49,152 B` default max/block), and a `16` blocks/SM architectural cap (`sm_89`). Using `ptxas -v` ([results/ptxas_verbose.log](results/ptxas_verbose.log)) and `cudaOccupancyMaxActiveBlocksPerMultiprocessor`:
+From `./doc_sim --props` ([results/run1/correctness.log](results/run1/correctness.log)), each NVIDIA L4 SM has `1536` max resident threads (`48` warps/SM, warp size `32`), `65,536` 32-bit registers/SM (`65,536` max/block), `102,400 B` (`100.0 KiB`) shared memory/SM (`49,152 B` default max/block), and a `16` blocks/SM architectural cap (`sm_89`). Using `ptxas -v` ([results/run1/ptxas_verbose.log](results/run1/ptxas_verbose.log)) and `cudaOccupancyMaxActiveBlocksPerMultiprocessor`:
 
 | Kernel | Threads/Blk (`Warps/Blk`) | Regs/Thr (`Regs/Blk`) | Smem/Blk | Max Blks/SM by Threads | Max Blks/SM by Regs | Max Blks/SM by Smem | Resident Blks/SM (`Warps/SM`) | Theoretical Occ (`Warps/48`) | Achieved Occ (`ncu`) | Limiting Resource |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
