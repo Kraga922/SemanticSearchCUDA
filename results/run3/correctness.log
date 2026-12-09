@@ -1,0 +1,794 @@
+[1/5] Building doc_sim...
+make[1]: Entering directory '/blue/eel4930/kellerc/fp'
+rm -f doc_sim gemm_bench src/main.o src/kernel_baseline.o src/kernel_coalesced.o src/kernel_tiled.o src/kernel_coarsened.o src/kernel_regtile.o src/kernel_warptile.o src/kernel_hybrid.o
+make[1]: Leaving directory '/blue/eel4930/kellerc/fp'
+make[1]: Entering directory '/blue/eel4930/kellerc/fp'
+nvcc -O3 -lineinfo -arch=sm_89 -std=c++17 -Xcompiler "-fopenmp -Wall -Wextra" -c src/main.cu -o src/main.o
+nvcc -O3 -lineinfo -arch=sm_89 -std=c++17 -Xcompiler "-fopenmp -Wall -Wextra" -c src/kernel_baseline.cu -o src/kernel_baseline.o
+nvcc -O3 -lineinfo -arch=sm_89 -std=c++17 -Xcompiler "-fopenmp -Wall -Wextra" -c src/kernel_coalesced.cu -o src/kernel_coalesced.o
+nvcc -O3 -lineinfo -arch=sm_89 -std=c++17 -Xcompiler "-fopenmp -Wall -Wextra" -c src/kernel_tiled.cu -o src/kernel_tiled.o
+nvcc -O3 -lineinfo -arch=sm_89 -std=c++17 -Xcompiler "-fopenmp -Wall -Wextra" -c src/kernel_coarsened.cu -o src/kernel_coarsened.o
+nvcc -O3 -lineinfo -arch=sm_89 -std=c++17 -Xcompiler "-fopenmp -Wall -Wextra" -c src/kernel_regtile.cu -o src/kernel_regtile.o
+nvcc -O3 -lineinfo -arch=sm_89 -std=c++17 -Xcompiler "-fopenmp -Wall -Wextra" -c src/kernel_warptile.cu -o src/kernel_warptile.o
+nvcc -O3 -lineinfo -arch=sm_89 -std=c++17 -Xcompiler "-fopenmp -Wall -Wextra" -c src/kernel_hybrid.cu -o src/kernel_hybrid.o
+nvcc -O3 -lineinfo -arch=sm_89 -std=c++17 -Xcompiler "-fopenmp -Wall -Wextra" -o doc_sim src/main.o src/kernel_baseline.o src/kernel_coalesced.o src/kernel_tiled.o src/kernel_coarsened.o src/kernel_regtile.o src/kernel_warptile.o src/kernel_hybrid.o
+make[1]: Leaving directory '/blue/eel4930/kellerc/fp'
+[2/5] Running correctness matrix (3 sizes x 2 seeds)...
+  -> Q=97, D=211, K=131, seed=1
+=== Configuration ===
+Q=97, D=211, K=131, seed=1, kernel=all, gpus=1, warmup=2, reps=5
+
+=== CPU FP64 Reference ===
+Verify mode             : full (97 of 97 rows)
+Single-thread CPU time  : 1.304 ms
+OpenMP CPU time         : 0.427 ms (4 threads)
+
+=== Transpose Kernel (D -> D_T, 1 GPU) ===
+Median / IQR            : 0.0072 ms / 0.0000 ms (min 0.0064, max 0.0092)
+Effective bandwidth     : 30.85 GB/s (10.28% of 300 GB/s peak)
+
+=== Kernel: baseline (1 GPU) ===
+Description             : One thread/score; Q broadcast, uncoalesced D[j*K+k], coalesced S
+Correctness check       : PASS (rel_err = 2.069103e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0185 ms / 0.0008 ms (min 0.0184, max 0.0235)
+E2E median / IQR        : 0.0540 ms / 0.0006 ms (H2D 0.0162, Tr 0.0015, D2H 0.0168)
+Comm fraction (PCIe)    : 61.11% of E2E
+E2E speedup vs CPU      : 24.16x (vs 1T), 7.91x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 289.42 GFLOP/s (0.96% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 13.13 GB/s (4.38% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: coalesced (1 GPU) ===
+Description             : One thread/score; Q broadcast, coalesced D_T[k*D+j], coalesced S
+Correctness check       : PASS (rel_err = 2.069103e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0122 ms / 0.0002 ms (min 0.0114, max 0.0123)
+E2E median / IQR        : 0.0544 ms / 0.0078 ms (H2D 0.0159, Tr 0.0103, D2H 0.0197)
+Comm fraction (PCIe)    : 64.90% of E2E
+E2E speedup vs CPU      : 23.96x (vs 1T), 7.84x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 440.98 GFLOP/s (1.46% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 20.00 GB/s (6.67% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: tiled (1 GPU) ===
+Description             : 32x32 shared-memory tiled matmul
+Correctness check       : PASS (rel_err = 2.069103e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0184 ms / 0.0001 ms (min 0.0184, max 0.0186)
+E2E median / IQR        : 0.0560 ms / 0.0006 ms (H2D 0.0159, Tr 0.0088, D2H 0.0156)
+Comm fraction (PCIe)    : 56.60% of E2E
+E2E speedup vs CPU      : 23.30x (vs 1T), 7.63x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 290.93 GFLOP/s (0.96% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 13.20 GB/s (4.40% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: coarsened (1 GPU) ===
+Description             : 32x128 tiled + C=4 register-coarsened matmul
+Correctness check       : PASS (rel_err = 2.069103e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0379 ms / 0.0000 ms (min 0.0371, max 0.0380)
+E2E median / IQR        : 0.0808 ms / 0.0001 ms (H2D 0.0160, Tr 0.0092, D2H 0.0210)
+Comm fraction (PCIe)    : 45.68% of E2E
+E2E speedup vs CPU      : 16.13x (vs 1T), 5.28x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 141.53 GFLOP/s (0.47% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 6.42 GB/s (2.14% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: regtile (1 GPU) ===
+Description             : 128x128 tiled + 8x8 2D register-tiled matmul (float4)
+Correctness check       : PASS (rel_err = 2.069103e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0286 ms / 0.0009 ms (min 0.0276, max 0.0287)
+E2E median / IQR        : 0.0716 ms / 0.0009 ms (H2D 0.0160, Tr 0.0102, D2H 0.0210)
+Comm fraction (PCIe)    : 51.45% of E2E
+E2E speedup vs CPU      : 18.20x (vs 1T), 5.96x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 187.65 GFLOP/s (0.62% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 8.51 GB/s (2.84% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: warptile (1 GPU) ===
+Description             : 128x128 block / 64x32 warp / 2x2 x (4x4) thread warp-tiled matmul
+Correctness check       : PASS (rel_err = 2.069103e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0328 ms / 0.0001 ms (min 0.0325, max 0.0328)
+E2E median / IQR        : 0.0732 ms / 0.0006 ms (H2D 0.0163, Tr 0.0102, D2H 0.0181)
+Comm fraction (PCIe)    : 46.98% of E2E
+E2E speedup vs CPU      : 17.81x (vs 1T), 5.83x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 163.65 GFLOP/s (0.54% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 7.42 GB/s (2.47% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: hybrid (1 GPU) ===
+Description             : 256x128 warp-tiled + 8x8 reg-tiled + float4 + double-buffered smem
+Correctness check       : PASS (rel_err = 2.069103e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0422 ms / 0.0001 ms (min 0.0420, max 0.0430)
+E2E median / IQR        : 0.0800 ms / 0.0005 ms (H2D 0.0160, Tr 0.0085, D2H 0.0167)
+Comm fraction (PCIe)    : 40.82% of E2E
+E2E speedup vs CPU      : 16.29x (vs 1T), 5.33x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 127.14 GFLOP/s (0.42% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 5.77 GB/s (1.92% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (1 blks/SM x 512 thr/blk, max 1536/SM)
+
+=== Kernel: miss (1 GPU) ===
+Description             : Over-coarsened C=256 kernel (register spills / low occupancy)
+Correctness check       : PASS (rel_err = 2.069103e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.7117 ms / 0.0001 ms (min 0.7107, max 0.7127)
+E2E median / IQR        : 0.7524 ms / 0.0005 ms (H2D 0.0160, Tr 0.0101, D2H 0.0190)
+Comm fraction (PCIe)    : 4.64% of E2E
+E2E speedup vs CPU      : 1.73x (vs 1T), 0.57x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 7.53 GFLOP/s (0.02% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 0.34 GB/s (0.11% of 300 GB/s peak)
+Theoretical occupancy   : 16.7% (2 blks/SM x 128 thr/blk, max 1536/SM)
+
+=== Summary Table (1 GPU) ===
+kernel      check    median_ms   iqr_ms     k_vs_base   e2e_ms      e2e_vs_1t    e2e_vs_omp  
+baseline    PASS     0.0185      0.0008     1.00x       0.0540      24.16x       7.91x       
+coalesced   PASS     0.0122      0.0002     1.52x       0.0544      23.96x       7.84x       
+tiled       PASS     0.0184      0.0001     1.01x       0.0560      23.30x       7.63x       
+coarsened   PASS     0.0379      0.0000     0.49x       0.0808      16.13x       5.28x       
+regtile     PASS     0.0286      0.0009     0.65x       0.0716      18.20x       5.96x       
+warptile    PASS     0.0328      0.0001     0.57x       0.0732      17.81x       5.83x       
+hybrid      PASS     0.0422      0.0001     0.44x       0.0800      16.29x       5.33x       
+miss        PASS     0.7117      0.0001     0.03x       0.7524      1.73x        0.57x       
+  -> Q=97, D=211, K=131, seed=2
+=== Configuration ===
+Q=97, D=211, K=131, seed=2, kernel=all, gpus=1, warmup=2, reps=5
+
+=== CPU FP64 Reference ===
+Verify mode             : full (97 of 97 rows)
+Single-thread CPU time  : 1.317 ms
+OpenMP CPU time         : 0.438 ms (4 threads)
+
+=== Transpose Kernel (D -> D_T, 1 GPU) ===
+Median / IQR            : 0.0072 ms / 0.0000 ms (min 0.0072, max 0.0092)
+Effective bandwidth     : 30.85 GB/s (10.28% of 300 GB/s peak)
+
+=== Kernel: baseline (1 GPU) ===
+Description             : One thread/score; Q broadcast, uncoalesced D[j*K+k], coalesced S
+Correctness check       : PASS (rel_err = 2.055598e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0184 ms / 0.0002 ms (min 0.0184, max 0.0194)
+E2E median / IQR        : 0.0543 ms / 0.0003 ms (H2D 0.0163, Tr 0.0015, D2H 0.0176)
+Comm fraction (PCIe)    : 62.56% of E2E
+E2E speedup vs CPU      : 24.26x (vs 1T), 8.07x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 290.93 GFLOP/s (0.96% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 13.20 GB/s (4.40% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: coalesced (1 GPU) ===
+Description             : One thread/score; Q broadcast, coalesced D_T[k*D+j], coalesced S
+Correctness check       : PASS (rel_err = 2.055598e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0123 ms / 0.0000 ms (min 0.0114, max 0.0123)
+E2E median / IQR        : 0.0550 ms / 0.0086 ms (H2D 0.0163, Tr 0.0102, D2H 0.0205)
+Comm fraction (PCIe)    : 66.38% of E2E
+E2E speedup vs CPU      : 23.94x (vs 1T), 7.96x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 436.39 GFLOP/s (1.44% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 19.80 GB/s (6.60% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: tiled (1 GPU) ===
+Description             : 32x32 shared-memory tiled matmul
+Correctness check       : PASS (rel_err = 2.055598e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0192 ms / 0.0006 ms (min 0.0184, max 0.0194)
+E2E median / IQR        : 0.0558 ms / 0.0003 ms (H2D 0.0162, Tr 0.0101, D2H 0.0140)
+Comm fraction (PCIe)    : 54.27% of E2E
+E2E speedup vs CPU      : 23.61x (vs 1T), 7.85x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 278.82 GFLOP/s (0.92% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 12.65 GB/s (4.22% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: coarsened (1 GPU) ===
+Description             : 32x128 tiled + C=4 register-coarsened matmul
+Correctness check       : PASS (rel_err = 2.055598e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0379 ms / 0.0000 ms (min 0.0371, max 0.0387)
+E2E median / IQR        : 0.0805 ms / 0.0004 ms (H2D 0.0160, Tr 0.0091, D2H 0.0211)
+Comm fraction (PCIe)    : 46.04% of E2E
+E2E speedup vs CPU      : 16.36x (vs 1T), 5.44x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 141.53 GFLOP/s (0.47% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 6.42 GB/s (2.14% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: regtile (1 GPU) ===
+Description             : 128x128 tiled + 8x8 2D register-tiled matmul (float4)
+Correctness check       : PASS (rel_err = 2.055598e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0276 ms / 0.0001 ms (min 0.0276, max 0.0284)
+E2E median / IQR        : 0.0637 ms / 0.0004 ms (H2D 0.0160, Tr 0.0088, D2H 0.0140)
+Comm fraction (PCIe)    : 47.59% of E2E
+E2E speedup vs CPU      : 20.66x (vs 1T), 6.87x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 193.95 GFLOP/s (0.64% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 8.80 GB/s (2.93% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: warptile (1 GPU) ===
+Description             : 128x128 block / 64x32 warp / 2x2 x (4x4) thread warp-tiled matmul
+Correctness check       : PASS (rel_err = 2.055598e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0328 ms / 0.0001 ms (min 0.0317, max 0.0328)
+E2E median / IQR        : 0.0724 ms / 0.0008 ms (H2D 0.0164, Tr 0.0091, D2H 0.0186)
+Comm fraction (PCIe)    : 48.28% of E2E
+E2E speedup vs CPU      : 18.19x (vs 1T), 6.05x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 163.65 GFLOP/s (0.54% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 7.42 GB/s (2.47% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: hybrid (1 GPU) ===
+Description             : 256x128 warp-tiled + 8x8 reg-tiled + float4 + double-buffered smem
+Correctness check       : PASS (rel_err = 2.055598e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0422 ms / 0.0003 ms (min 0.0420, max 0.0429)
+E2E median / IQR        : 0.0804 ms / 0.0005 ms (H2D 0.0161, Tr 0.0090, D2H 0.0168)
+Comm fraction (PCIe)    : 40.98% of E2E
+E2E speedup vs CPU      : 16.39x (vs 1T), 5.45x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 127.05 GFLOP/s (0.42% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 5.76 GB/s (1.92% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (1 blks/SM x 512 thr/blk, max 1536/SM)
+
+=== Kernel: miss (1 GPU) ===
+Description             : Over-coarsened C=256 kernel (register spills / low occupancy)
+Correctness check       : PASS (rel_err = 2.055598e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.7127 ms / 0.0001 ms (min 0.7117, max 0.7137)
+E2E median / IQR        : 0.7530 ms / 0.0022 ms (H2D 0.0165, Tr 0.0089, D2H 0.0197)
+Comm fraction (PCIe)    : 4.78% of E2E
+E2E speedup vs CPU      : 1.75x (vs 1T), 0.58x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 7.52 GFLOP/s (0.02% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 0.34 GB/s (0.11% of 300 GB/s peak)
+Theoretical occupancy   : 16.7% (2 blks/SM x 128 thr/blk, max 1536/SM)
+
+=== Summary Table (1 GPU) ===
+kernel      check    median_ms   iqr_ms     k_vs_base   e2e_ms      e2e_vs_1t    e2e_vs_omp  
+baseline    PASS     0.0184      0.0002     1.00x       0.0543      24.26x       8.07x       
+coalesced   PASS     0.0123      0.0000     1.50x       0.0550      23.94x       7.96x       
+tiled       PASS     0.0192      0.0006     0.96x       0.0558      23.61x       7.85x       
+coarsened   PASS     0.0379      0.0000     0.49x       0.0805      16.36x       5.44x       
+regtile     PASS     0.0276      0.0001     0.67x       0.0637      20.66x       6.87x       
+warptile    PASS     0.0328      0.0001     0.56x       0.0724      18.19x       6.05x       
+hybrid      PASS     0.0422      0.0003     0.44x       0.0804      16.39x       5.45x       
+miss        PASS     0.7127      0.0001     0.03x       0.7530      1.75x        0.58x       
+  -> Q=1000, D=5000, K=300, seed=1
+=== Configuration ===
+Q=1000, D=5000, K=300, seed=1, kernel=all, gpus=1, warmup=2, reps=5
+
+=== CPU FP64 Reference ===
+Verify mode             : full (1000 of 1000 rows)
+Single-thread CPU time  : 733.361 ms
+OpenMP CPU time         : 227.512 ms (4 threads)
+
+=== Transpose Kernel (D -> D_T, 1 GPU) ===
+Median / IQR            : 0.0133 ms / 0.0000 ms (min 0.0132, max 0.0164)
+Effective bandwidth     : 901.44 GB/s (300.48% of 300 GB/s peak)
+
+=== Kernel: baseline (1 GPU) ===
+Description             : One thread/score; Q broadcast, uncoalesced D[j*K+k], coalesced S
+Correctness check       : PASS (rel_err = 3.098081e-07, tol = 1.0e-04)
+Kernel median / IQR     : 4.6356 ms / 0.0010 ms (min 4.6346, max 4.6387)
+E2E median / IQR        : 5.9218 ms / 0.0102 ms (H2D 0.3480, Tr 0.0015, D2H 0.9386)
+Comm fraction (PCIe)    : 21.78% of E2E
+E2E speedup vs CPU      : 123.84x (vs 1T), 38.42x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 647.16 GFLOP/s (2.14% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 5.87 GB/s (1.96% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: coalesced (1 GPU) ===
+Description             : One thread/score; Q broadcast, coalesced D_T[k*D+j], coalesced S
+Correctness check       : PASS (rel_err = 3.098081e-07, tol = 1.0e-04)
+Kernel median / IQR     : 1.6568 ms / 0.0013 ms (min 1.6549, max 1.6589)
+E2E median / IQR        : 3.0927 ms / 0.1103 ms (H2D 0.3436, Tr 0.0120, D2H 0.9349)
+Comm fraction (PCIe)    : 41.34% of E2E
+E2E speedup vs CPU      : 237.13x (vs 1T), 73.56x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 1810.68 GFLOP/s (5.98% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 16.42 GB/s (5.47% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: tiled (1 GPU) ===
+Description             : 32x32 shared-memory tiled matmul
+Correctness check       : PASS (rel_err = 3.098081e-07, tol = 1.0e-04)
+Kernel median / IQR     : 2.3235 ms / 0.0010 ms (min 2.3224, max 2.3243)
+E2E median / IQR        : 3.6164 ms / 0.1075 ms (H2D 0.3413, Tr 0.0115, D2H 0.9445)
+Comm fraction (PCIe)    : 35.61% of E2E
+E2E speedup vs CPU      : 202.79x (vs 1T), 62.91x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 1291.18 GFLOP/s (4.26% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 11.71 GB/s (3.90% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: coarsened (1 GPU) ===
+Description             : 32x128 tiled + C=4 register-coarsened matmul
+Correctness check       : PASS (rel_err = 3.098081e-07, tol = 1.0e-04)
+Kernel median / IQR     : 1.4664 ms / 0.0008 ms (min 1.4664, max 1.4705)
+E2E median / IQR        : 2.7657 ms / 0.0252 ms (H2D 0.3402, Tr 0.0146, D2H 0.9663)
+Comm fraction (PCIe)    : 47.22% of E2E
+E2E speedup vs CPU      : 265.17x (vs 1T), 82.26x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 2045.83 GFLOP/s (6.75% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 18.55 GB/s (6.18% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: regtile (1 GPU) ===
+Description             : 128x128 tiled + 8x8 2D register-tiled matmul (float4)
+Correctness check       : PASS (rel_err = 3.098081e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.2427 ms / 0.0010 ms (min 0.2417, max 0.2458)
+E2E median / IQR        : 1.5228 ms / 0.0116 ms (H2D 0.3412, Tr 0.0110, D2H 0.9359)
+Comm fraction (PCIe)    : 83.85% of E2E
+E2E speedup vs CPU      : 481.57x (vs 1T), 149.40x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 12361.55 GFLOP/s (40.80% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 112.08 GB/s (37.36% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: warptile (1 GPU) ===
+Description             : 128x128 block / 64x32 warp / 2x2 x (4x4) thread warp-tiled matmul
+Correctness check       : PASS (rel_err = 3.098081e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.2426 ms / 0.0010 ms (min 0.2417, max 0.2458)
+E2E median / IQR        : 1.5600 ms / 0.1250 ms (H2D 0.3411, Tr 0.0124, D2H 0.9728)
+Comm fraction (PCIe)    : 84.15% of E2E
+E2E speedup vs CPU      : 470.10x (vs 1T), 145.84x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 12368.07 GFLOP/s (40.82% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 112.14 GB/s (37.38% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: hybrid (1 GPU) ===
+Description             : 256x128 warp-tiled + 8x8 reg-tiled + float4 + double-buffered smem
+Correctness check       : PASS (rel_err = 3.098081e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.2316 ms / 0.0020 ms (min 0.2305, max 0.2336)
+E2E median / IQR        : 1.7236 ms / 0.0035 ms (H2D 0.3411, Tr 0.0118, D2H 1.1469)
+Comm fraction (PCIe)    : 86.19% of E2E
+E2E speedup vs CPU      : 425.48x (vs 1T), 132.00x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 12956.05 GFLOP/s (42.76% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 117.47 GB/s (39.16% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (1 blks/SM x 512 thr/blk, max 1536/SM)
+
+=== Kernel: miss (1 GPU) ===
+Description             : Over-coarsened C=256 kernel (register spills / low occupancy)
+Correctness check       : PASS (rel_err = 3.098081e-07, tol = 1.0e-04)
+Kernel median / IQR     : 6.7023 ms / 0.0117 ms (min 6.6970, max 6.7348)
+E2E median / IQR        : 8.0220 ms / 0.0312 ms (H2D 0.3416, Tr 0.0127, D2H 0.9647)
+Comm fraction (PCIe)    : 16.27% of E2E
+E2E speedup vs CPU      : 91.42x (vs 1T), 28.36x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 447.61 GFLOP/s (1.48% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 4.06 GB/s (1.35% of 300 GB/s peak)
+Theoretical occupancy   : 16.7% (2 blks/SM x 128 thr/blk, max 1536/SM)
+
+=== Summary Table (1 GPU) ===
+kernel      check    median_ms   iqr_ms     k_vs_base   e2e_ms      e2e_vs_1t    e2e_vs_omp  
+baseline    PASS     4.6356      0.0010     1.00x       5.9218      123.84x      38.42x      
+coalesced   PASS     1.6568      0.0013     2.80x       3.0927      237.13x      73.56x      
+tiled       PASS     2.3235      0.0010     2.00x       3.6164      202.79x      62.91x      
+coarsened   PASS     1.4664      0.0008     3.16x       2.7657      265.17x      82.26x      
+regtile     PASS     0.2427      0.0010     19.10x      1.5228      481.57x      149.40x     
+warptile    PASS     0.2426      0.0010     19.11x      1.5600      470.10x      145.84x     
+hybrid      PASS     0.2316      0.0020     20.02x      1.7236      425.48x      132.00x     
+miss        PASS     6.7023      0.0117     0.69x       8.0220      91.42x       28.36x      
+  -> Q=1000, D=5000, K=300, seed=2
+=== Configuration ===
+Q=1000, D=5000, K=300, seed=2, kernel=all, gpus=1, warmup=2, reps=5
+
+=== CPU FP64 Reference ===
+Verify mode             : full (1000 of 1000 rows)
+Single-thread CPU time  : 739.305 ms
+OpenMP CPU time         : 222.768 ms (4 threads)
+
+=== Transpose Kernel (D -> D_T, 1 GPU) ===
+Median / IQR            : 0.0133 ms / 0.0001 ms (min 0.0133, max 0.0164)
+Effective bandwidth     : 901.44 GB/s (300.48% of 300 GB/s peak)
+
+=== Kernel: baseline (1 GPU) ===
+Description             : One thread/score; Q broadcast, uncoalesced D[j*K+k], coalesced S
+Correctness check       : PASS (rel_err = 3.097584e-07, tol = 1.0e-04)
+Kernel median / IQR     : 4.6347 ms / 0.0010 ms (min 4.6346, max 4.6357)
+E2E median / IQR        : 5.9740 ms / 0.0056 ms (H2D 0.3541, Tr 0.0015, D2H 0.9717)
+Comm fraction (PCIe)    : 22.46% of E2E
+E2E speedup vs CPU      : 123.75x (vs 1T), 37.29x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 647.29 GFLOP/s (2.14% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 5.87 GB/s (1.96% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: coalesced (1 GPU) ===
+Description             : One thread/score; Q broadcast, coalesced D_T[k*D+j], coalesced S
+Correctness check       : PASS (rel_err = 3.097584e-07, tol = 1.0e-04)
+Kernel median / IQR     : 1.6538 ms / 0.0020 ms (min 1.6517, max 1.6549)
+E2E median / IQR        : 3.1085 ms / 0.0110 ms (H2D 0.3446, Tr 0.0120, D2H 0.9467)
+Comm fraction (PCIe)    : 41.60% of E2E
+E2E speedup vs CPU      : 237.83x (vs 1T), 71.66x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 1814.01 GFLOP/s (5.99% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 16.45 GB/s (5.48% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: tiled (1 GPU) ===
+Description             : 32x32 shared-memory tiled matmul
+Correctness check       : PASS (rel_err = 3.097584e-07, tol = 1.0e-04)
+Kernel median / IQR     : 2.2661 ms / 0.0002 ms (min 2.2661, max 2.2671)
+E2E median / IQR        : 3.4572 ms / 0.0153 ms (H2D 0.3442, Tr 0.0124, D2H 0.9414)
+Comm fraction (PCIe)    : 37.22% of E2E
+E2E speedup vs CPU      : 213.84x (vs 1T), 64.44x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 1323.85 GFLOP/s (4.37% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 12.00 GB/s (4.00% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: coarsened (1 GPU) ===
+Description             : 32x128 tiled + C=4 register-coarsened matmul
+Correctness check       : PASS (rel_err = 3.097584e-07, tol = 1.0e-04)
+Kernel median / IQR     : 1.4561 ms / 0.0010 ms (min 1.4561, max 1.4572)
+E2E median / IQR        : 2.7356 ms / 0.0347 ms (H2D 0.3440, Tr 0.0126, D2H 0.9395)
+Comm fraction (PCIe)    : 46.87% of E2E
+E2E speedup vs CPU      : 270.26x (vs 1T), 81.43x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 2060.26 GFLOP/s (6.80% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 18.68 GB/s (6.23% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: regtile (1 GPU) ===
+Description             : 128x128 tiled + 8x8 2D register-tiled matmul (float4)
+Correctness check       : PASS (rel_err = 3.097584e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.2436 ms / 0.0021 ms (min 0.2414, max 0.2457)
+E2E median / IQR        : 1.5421 ms / 0.0163 ms (H2D 0.3386, Tr 0.0140, D2H 0.9506)
+Comm fraction (PCIe)    : 83.84% of E2E
+E2E speedup vs CPU      : 479.40x (vs 1T), 144.45x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 12317.70 GFLOP/s (40.65% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 111.68 GB/s (37.23% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: warptile (1 GPU) ===
+Description             : 128x128 block / 64x32 warp / 2x2 x (4x4) thread warp-tiled matmul
+Correctness check       : PASS (rel_err = 3.097584e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.2428 ms / 0.0009 ms (min 0.2396, max 0.2437)
+E2E median / IQR        : 1.7053 ms / 0.0390 ms (H2D 0.3428, Tr 0.0124, D2H 1.1033)
+Comm fraction (PCIe)    : 85.30% of E2E
+E2E speedup vs CPU      : 433.54x (vs 1T), 130.63x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 12353.41 GFLOP/s (40.77% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 112.00 GB/s (37.33% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: hybrid (1 GPU) ===
+Description             : 256x128 warp-tiled + 8x8 reg-tiled + float4 + double-buffered smem
+Correctness check       : PASS (rel_err = 3.097584e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.2316 ms / 0.0010 ms (min 0.2304, max 0.2334)
+E2E median / IQR        : 1.5593 ms / 0.0610 ms (H2D 0.3460, Tr 0.0118, D2H 0.9737)
+Comm fraction (PCIe)    : 84.64% of E2E
+E2E speedup vs CPU      : 474.13x (vs 1T), 142.86x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 12954.26 GFLOP/s (42.75% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 117.45 GB/s (39.15% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (1 blks/SM x 512 thr/blk, max 1536/SM)
+
+=== Kernel: miss (1 GPU) ===
+Description             : Over-coarsened C=256 kernel (register spills / low occupancy)
+Correctness check       : PASS (rel_err = 3.097584e-07, tol = 1.0e-04)
+Kernel median / IQR     : 6.7176 ms / 0.0275 ms (min 6.6928, max 6.7443)
+E2E median / IQR        : 8.0593 ms / 0.0510 ms (H2D 0.3448, Tr 0.0131, D2H 0.9802)
+Comm fraction (PCIe)    : 16.45% of E2E
+E2E speedup vs CPU      : 91.73x (vs 1T), 27.64x (vs OMP 4t)
+Work & AI               : 3.000e+09 FLOPs, 2.720e+07 min bytes, AI = 110.29 FLOP/B
+Achieved GFLOP/s        : 446.59 GFLOP/s (1.47% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 4.05 GB/s (1.35% of 300 GB/s peak)
+Theoretical occupancy   : 16.7% (2 blks/SM x 128 thr/blk, max 1536/SM)
+
+=== Summary Table (1 GPU) ===
+kernel      check    median_ms   iqr_ms     k_vs_base   e2e_ms      e2e_vs_1t    e2e_vs_omp  
+baseline    PASS     4.6347      0.0010     1.00x       5.9740      123.75x      37.29x      
+coalesced   PASS     1.6538      0.0020     2.80x       3.1085      237.83x      71.66x      
+tiled       PASS     2.2661      0.0002     2.05x       3.4572      213.84x      64.44x      
+coarsened   PASS     1.4561      0.0010     3.18x       2.7356      270.26x      81.43x      
+regtile     PASS     0.2436      0.0021     19.03x      1.5421      479.40x      144.45x     
+warptile    PASS     0.2428      0.0009     19.08x      1.7053      433.54x      130.63x     
+hybrid      PASS     0.2316      0.0010     20.01x      1.5593      474.13x      142.86x     
+miss        PASS     6.7176      0.0275     0.69x       8.0593      91.73x       27.64x      
+  -> Q=4096, D=32768, K=384, seed=1
+=== Configuration ===
+Q=4096, D=32768, K=384, seed=1, kernel=all, gpus=1, warmup=2, reps=5
+
+=== CPU FP64 Reference ===
+Verify mode             : subset (256 of 4096 rows)
+Single-thread CPU time  : 2624.754 ms
+OpenMP CPU time         : 555.920 ms (4 threads)
+Estimated full-Q 1T/OMP : 41996.063 ms / 8894.716 ms
+
+=== Transpose Kernel (D -> D_T, 1 GPU) ===
+Median / IQR            : 0.4628 ms / 0.0020 ms (min 0.4608, max 0.4640)
+Effective bandwidth     : 217.49 GB/s (72.50% of 300 GB/s peak)
+
+=== Kernel: baseline (1 GPU) ===
+Description             : One thread/score; Q broadcast, uncoalesced D[j*K+k], coalesced S
+Correctness check       : PASS (rel_err = 3.507510e-07, tol = 1.0e-04)
+Kernel median / IQR     : 462.1066 ms / 0.0432 ms (min 462.0790, max 462.1485)
+E2E median / IQR        : 489.0169 ms / 0.6480 ms (H2D 2.6892, Tr 0.0015, D2H 24.2975)
+Comm fraction (PCIe)    : 5.51% of E2E
+E2E speedup vs CPU      : 85.88x (vs 1T), 18.19x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 223.06 GFLOP/s (0.74% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 1.28 GB/s (0.43% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: coalesced (1 GPU) ===
+Description             : One thread/score; Q broadcast, coalesced D_T[k*D+j], coalesced S
+Correctness check       : PASS (rel_err = 3.507510e-07, tol = 1.0e-04)
+Kernel median / IQR     : 88.1337 ms / 0.4456 ms (min 87.6279, max 88.4390)
+E2E median / IQR        : 107.5926 ms / 3.5895 ms (H2D 2.5631, Tr 0.3027, D2H 24.2650)
+Comm fraction (PCIe)    : 24.96% of E2E
+E2E speedup vs CPU      : 390.32x (vs 1T), 82.67x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 1169.58 GFLOP/s (3.86% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 6.73 GB/s (2.24% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: tiled (1 GPU) ===
+Description             : 32x32 shared-memory tiled matmul
+Correctness check       : PASS (rel_err = 3.507510e-07, tol = 1.0e-04)
+Kernel median / IQR     : 79.2197 ms / 1.4921 ms (min 78.4811, max 80.4238)
+E2E median / IQR        : 102.4988 ms / 0.5008 ms (H2D 2.5183, Tr 0.3174, D2H 23.9868)
+Comm fraction (PCIe)    : 25.87% of E2E
+E2E speedup vs CPU      : 409.72x (vs 1T), 86.78x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 1301.18 GFLOP/s (4.29% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 7.49 GB/s (2.50% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: coarsened (1 GPU) ===
+Description             : 32x128 tiled + C=4 register-coarsened matmul
+Correctness check       : PASS (rel_err = 3.507510e-07, tol = 1.0e-04)
+Kernel median / IQR     : 53.5849 ms / 0.0063 ms (min 53.5818, max 53.5950)
+E2E median / IQR        : 77.1894 ms / 0.1767 ms (H2D 2.5940, Tr 0.3200, D2H 24.4679)
+Comm fraction (PCIe)    : 35.06% of E2E
+E2E speedup vs CPU      : 544.07x (vs 1T), 115.23x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 1923.66 GFLOP/s (6.35% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 11.08 GB/s (3.69% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: regtile (1 GPU) ===
+Description             : 128x128 tiled + 8x8 2D register-tiled matmul (float4)
+Correctness check       : PASS (rel_err = 3.507510e-07, tol = 1.0e-04)
+Kernel median / IQR     : 12.0986 ms / 3.3452 ms (min 9.7424, max 14.5480)
+E2E median / IQR        : 36.2795 ms / 0.1137 ms (H2D 2.5595, Tr 0.3714, D2H 24.1458)
+Comm fraction (PCIe)    : 73.77% of E2E
+E2E speedup vs CPU      : 1157.57x (vs 1T), 245.17x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 8519.96 GFLOP/s (28.12% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 49.05 GB/s (16.35% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: warptile (1 GPU) ===
+Description             : 128x128 block / 64x32 warp / 2x2 x (4x4) thread warp-tiled matmul
+Correctness check       : PASS (rel_err = 3.507510e-07, tol = 1.0e-04)
+Kernel median / IQR     : 9.4065 ms / 0.0120 ms (min 9.3972, max 9.4147)
+E2E median / IQR        : 36.6127 ms / 0.3034 ms (H2D 2.5445, Tr 0.3750, D2H 24.2965)
+Comm fraction (PCIe)    : 73.27% of E2E
+E2E speedup vs CPU      : 1147.04x (vs 1T), 242.94x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 10958.34 GFLOP/s (36.17% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 63.09 GB/s (21.03% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: hybrid (1 GPU) ===
+Description             : 256x128 warp-tiled + 8x8 reg-tiled + float4 + double-buffered smem
+Correctness check       : PASS (rel_err = 3.507510e-07, tol = 1.0e-04)
+Kernel median / IQR     : 10.4837 ms / 2.5170 ms (min 7.9985, max 11.8958)
+E2E median / IQR        : 34.8789 ms / 0.3857 ms (H2D 2.4566, Tr 0.4060, D2H 24.0003)
+Comm fraction (PCIe)    : 75.88% of E2E
+E2E speedup vs CPU      : 1204.05x (vs 1T), 255.02x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 9832.32 GFLOP/s (32.45% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 56.61 GB/s (18.87% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (1 blks/SM x 512 thr/blk, max 1536/SM)
+
+=== Kernel: miss (1 GPU) ===
+Description             : Over-coarsened C=256 kernel (register spills / low occupancy)
+Correctness check       : PASS (rel_err = 3.507510e-07, tol = 1.0e-04)
+Kernel median / IQR     : 208.2048 ms / 0.0531 ms (min 208.1178, max 208.2836)
+E2E median / IQR        : 231.7952 ms / 0.4152 ms (H2D 2.7157, Tr 0.3269, D2H 24.6264)
+Comm fraction (PCIe)    : 11.77% of E2E
+E2E speedup vs CPU      : 181.18x (vs 1T), 38.37x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 495.09 GFLOP/s (1.63% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 2.85 GB/s (0.95% of 300 GB/s peak)
+Theoretical occupancy   : 16.7% (2 blks/SM x 128 thr/blk, max 1536/SM)
+
+=== Summary Table (1 GPU) ===
+kernel      check    median_ms   iqr_ms     k_vs_base   e2e_ms      e2e_vs_1t    e2e_vs_omp  
+baseline    PASS     462.1066    0.0432     1.00x       489.0169    85.88x       18.19x      
+coalesced   PASS     88.1337     0.4456     5.24x       107.5926    390.32x      82.67x      
+tiled       PASS     79.2197     1.4921     5.83x       102.4988    409.72x      86.78x      
+coarsened   PASS     53.5849     0.0063     8.62x       77.1894     544.07x      115.23x     
+regtile     PASS     12.0986     3.3452     38.20x      36.2795     1157.57x     245.17x     
+warptile    PASS     9.4065      0.0120     49.13x      36.6127     1147.04x     242.94x     
+hybrid      PASS     10.4837     2.5170     44.08x      34.8789     1204.05x     255.02x     
+miss        PASS     208.2048    0.0531     2.22x       231.7952    181.18x      38.37x      
+  -> Q=4096, D=32768, K=384, seed=2
+=== Configuration ===
+Q=4096, D=32768, K=384, seed=2, kernel=all, gpus=1, warmup=2, reps=5
+
+=== CPU FP64 Reference ===
+Verify mode             : subset (256 of 4096 rows)
+Single-thread CPU time  : 2643.667 ms
+OpenMP CPU time         : 555.036 ms (4 threads)
+Estimated full-Q 1T/OMP : 42298.673 ms / 8880.584 ms
+
+=== Transpose Kernel (D -> D_T, 1 GPU) ===
+Median / IQR            : 0.4669 ms / 0.0049 ms (min 0.4557, max 0.4732)
+Effective bandwidth     : 215.58 GB/s (71.86% of 300 GB/s peak)
+
+=== Kernel: baseline (1 GPU) ===
+Description             : One thread/score; Q broadcast, uncoalesced D[j*K+k], coalesced S
+Correctness check       : PASS (rel_err = 3.506241e-07, tol = 1.0e-04)
+Kernel median / IQR     : 462.0810 ms / 0.0389 ms (min 461.7463, max 462.3166)
+E2E median / IQR        : 489.8760 ms / 3.0161 ms (H2D 2.7151, Tr 0.0015, D2H 24.6977)
+Comm fraction (PCIe)    : 5.66% of E2E
+E2E speedup vs CPU      : 86.35x (vs 1T), 18.13x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 223.08 GFLOP/s (0.74% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 1.28 GB/s (0.43% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: coalesced (1 GPU) ===
+Description             : One thread/score; Q broadcast, coalesced D_T[k*D+j], coalesced S
+Correctness check       : PASS (rel_err = 3.506241e-07, tol = 1.0e-04)
+Kernel median / IQR     : 87.0912 ms / 0.6063 ms (min 86.6109, max 88.0437)
+E2E median / IQR        : 105.5057 ms / 3.4005 ms (H2D 2.5251, Tr 0.3068, D2H 24.6603)
+Comm fraction (PCIe)    : 25.80% of E2E
+E2E speedup vs CPU      : 400.91x (vs 1T), 84.17x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 1183.58 GFLOP/s (3.91% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 6.81 GB/s (2.27% of 300 GB/s peak)
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: tiled (1 GPU) ===
+Description             : 32x32 shared-memory tiled matmul
+Correctness check       : PASS (rel_err = 3.506241e-07, tol = 1.0e-04)
+Kernel median / IQR     : 78.6604 ms / 0.0069 ms (min 78.6350, max 78.8120)
+E2E median / IQR        : 103.0451 ms / 0.4578 ms (H2D 2.4936, Tr 0.3205, D2H 24.7006)
+Comm fraction (PCIe)    : 26.39% of E2E
+E2E speedup vs CPU      : 410.49x (vs 1T), 86.18x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 1310.43 GFLOP/s (4.32% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 7.55 GB/s (2.52% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: coarsened (1 GPU) ===
+Description             : 32x128 tiled + C=4 register-coarsened matmul
+Correctness check       : PASS (rel_err = 3.506241e-07, tol = 1.0e-04)
+Kernel median / IQR     : 53.6065 ms / 0.0737 ms (min 53.5952, max 54.0060)
+E2E median / IQR        : 76.9002 ms / 0.0082 ms (H2D 2.4446, Tr 0.3199, D2H 24.5116)
+Comm fraction (PCIe)    : 35.04% of E2E
+E2E speedup vs CPU      : 550.05x (vs 1T), 115.48x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 1922.89 GFLOP/s (6.35% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 11.07 GB/s (3.69% of 300 GB/s peak)
+Theoretical occupancy   : 66.7% (1 blks/SM x 1024 thr/blk, max 1536/SM)
+
+=== Kernel: regtile (1 GPU) ===
+Description             : 128x128 tiled + 8x8 2D register-tiled matmul (float4)
+Correctness check       : PASS (rel_err = 3.506241e-07, tol = 1.0e-04)
+Kernel median / IQR     : 11.6419 ms / 3.0579 ms (min 9.1548, max 14.0237)
+E2E median / IQR        : 36.2363 ms / 0.7924 ms (H2D 2.4008, Tr 0.3725, D2H 24.1612)
+Comm fraction (PCIe)    : 73.30% of E2E
+E2E speedup vs CPU      : 1167.30x (vs 1T), 245.07x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 8854.19 GFLOP/s (29.22% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 50.98 GB/s (16.99% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: warptile (1 GPU) ===
+Description             : 128x128 block / 64x32 warp / 2x2 x (4x4) thread warp-tiled matmul
+Correctness check       : PASS (rel_err = 3.506241e-07, tol = 1.0e-04)
+Kernel median / IQR     : 12.0003 ms / 3.2143 ms (min 9.7065, max 14.3872)
+E2E median / IQR        : 36.6386 ms / 0.5766 ms (H2D 2.4051, Tr 0.3735, D2H 24.3748)
+Comm fraction (PCIe)    : 73.04% of E2E
+E2E speedup vs CPU      : 1154.49x (vs 1T), 242.38x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 8589.71 GFLOP/s (28.35% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 49.46 GB/s (16.49% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (2 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Kernel: hybrid (1 GPU) ===
+Description             : 256x128 warp-tiled + 8x8 reg-tiled + float4 + double-buffered smem
+Correctness check       : PASS (rel_err = 3.506241e-07, tol = 1.0e-04)
+Kernel median / IQR     : 9.6194 ms / 3.0331 ms (min 8.0169, max 12.1917)
+E2E median / IQR        : 35.4922 ms / 0.6780 ms (H2D 2.4432, Tr 0.4022, D2H 24.3084)
+Comm fraction (PCIe)    : 75.37% of E2E
+E2E speedup vs CPU      : 1191.77x (vs 1T), 250.21x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 10715.74 GFLOP/s (35.37% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 61.70 GB/s (20.57% of 300 GB/s peak)
+Theoretical occupancy   : 33.3% (1 blks/SM x 512 thr/blk, max 1536/SM)
+
+=== Kernel: miss (1 GPU) ===
+Description             : Over-coarsened C=256 kernel (register spills / low occupancy)
+Correctness check       : PASS (rel_err = 3.506241e-07, tol = 1.0e-04)
+Kernel median / IQR     : 208.1116 ms / 0.0677 ms (min 208.0881, max 208.1894)
+E2E median / IQR        : 231.2254 ms / 0.4172 ms (H2D 2.4131, Tr 0.3232, D2H 24.2452)
+Comm fraction (PCIe)    : 11.52% of E2E
+E2E speedup vs CPU      : 182.93x (vs 1T), 38.41x (vs OMP 4t)
+Work & AI               : 1.031e+11 FLOPs, 5.935e+08 min bytes, AI = 173.68 FLOP/B
+Achieved GFLOP/s        : 495.31 GFLOP/s (1.63% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 2.85 GB/s (0.95% of 300 GB/s peak)
+Theoretical occupancy   : 16.7% (2 blks/SM x 128 thr/blk, max 1536/SM)
+
+=== Summary Table (1 GPU) ===
+kernel      check    median_ms   iqr_ms     k_vs_base   e2e_ms      e2e_vs_1t    e2e_vs_omp  
+baseline    PASS     462.0810    0.0389     1.00x       489.8760    86.35x       18.13x      
+coalesced   PASS     87.0912     0.6063     5.31x       105.5057    400.91x      84.17x      
+tiled       PASS     78.6604     0.0069     5.87x       103.0451    410.49x      86.18x      
+coarsened   PASS     53.6065     0.0737     8.62x       76.9002     550.05x      115.48x     
+regtile     PASS     11.6419     3.0579     39.69x      36.2363     1167.30x     245.07x     
+warptile    PASS     12.0003     3.2143     38.51x      36.6386     1154.49x     242.38x     
+hybrid      PASS     9.6194      3.0331     48.04x      35.4922     1191.77x     250.21x     
+miss        PASS     208.1116    0.0677     2.22x       231.2254    182.93x      38.41x      
+[3/5] Running compute-sanitizer --tool memcheck (97x211x131)...
+[4/5] Verifying --inject-bug fails non-zero...
+=== Configuration ===
+Q=1000, D=50000, K=384, seed=1, kernel=baseline, gpus=1, warmup=1, reps=3, inject-bug=ON
+
+=== CPU FP64 Reference ===
+Verify mode             : subset (256 of 1000 rows)
+Single-thread CPU time  : 4425.992 ms
+OpenMP CPU time         : 851.791 ms (4 threads)
+Estimated full-Q 1T/OMP : 17289.032 ms / 3327.310 ms
+
+=== Kernel: baseline (1 GPU) ===
+Description             : One thread/score; Q broadcast, uncoalesced D[j*K+k], coalesced S
+Correctness check       : FAIL (rel_err = 1.210245e-02, tol = 1.0e-04)
+check detected injected bug
+Timing                  : INVALID (failed check)
+
+=== Summary Table (1 GPU) ===
+kernel      check    median_ms   iqr_ms     k_vs_base   e2e_ms      e2e_vs_1t    e2e_vs_omp  
+baseline    FAIL     INVALID     INVALID    INVALID     INVALID     INVALID      INVALID     
+[5/5] Verifying --props and --copy-bench...
+=== CUDA Device 0 Properties ===
+Device / CC             : NVIDIA L4 (8.9)
+SM count / Warp size    : 58 / 32
+Max threads (SM / blk)  : 1536 / 1024
+Regs (SM / blk)         : 65536 / 65536
+Shared mem (SM / blk)   : 102400 B (100.0 KiB) / 49152 B (48.0 KiB)
+Mem clock / Bus / BW    : 6251.00 MHz / 192-bit / 300.05 GB/s
+L2 / Global mem         : 48.00 MiB / 22.03 GiB
+CUDA runtime / driver   : 12.8 / 13.2
+
+=== D2D Copy Ceiling (--copy-bench) ===
+Buffer: 256.0 MiB | Median/IQR: 2.3296/0.0031 ms | Ceiling: 230.46 GB/s (76.82% of 300 GB/s)
+
+=== Configuration ===
+Q=97, D=211, K=131, seed=1, kernel=baseline, gpus=1, warmup=1, reps=3
+
+=== CPU FP64 Reference ===
+Verify mode             : full (97 of 97 rows)
+Single-thread CPU time  : 1.317 ms
+OpenMP CPU time         : 0.409 ms (4 threads)
+
+=== Kernel: baseline (1 GPU) ===
+Description             : One thread/score; Q broadcast, uncoalesced D[j*K+k], coalesced S
+Correctness check       : PASS (rel_err = 2.069103e-07, tol = 1.0e-04)
+Kernel median / IQR     : 0.0184 ms / 0.0004 ms (min 0.0176, max 0.0184)
+E2E median / IQR        : 1.0537 ms / 0.0083 ms (H2D 1.0127, Tr 0.0016, D2H 0.0179)
+Comm fraction (PCIe)    : 97.80% of E2E
+E2E speedup vs CPU      : 1.25x (vs 1T), 0.39x (vs OMP 4t)
+Work & AI               : 5.362e+06 FLOPs, 2.433e+05 min bytes, AI = 22.04 FLOP/B
+Achieved GFLOP/s        : 290.93 GFLOP/s (0.96% of 30.3 TFLOPS peak)
+Achieved BW (min bytes) : 13.20 GB/s (4.40% of 300 GB/s peak)
+BW vs copy ceiling      : 5.73% of 230.46 GB/s
+Theoretical occupancy   : 100.0% (6 blks/SM x 256 thr/blk, max 1536/SM)
+
+=== Summary Table (1 GPU) ===
+kernel      check    median_ms   iqr_ms     k_vs_base   e2e_ms      e2e_vs_1t    e2e_vs_omp  
+baseline    PASS     0.0184      0.0004     1.00x       1.0537      1.25x        0.39x       
+==========================================
+OVERALL CORRECTNESS SUMMARY: PASS
+Logs: results/correctness.log, results/sanitizer_memcheck.log
+==========================================

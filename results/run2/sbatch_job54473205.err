@@ -1,0 +1,3 @@
+scripts/run_correctness.sh: line 2: set: pipefail: invalid option name
+make: *** [Makefile:51: test] Error 2
+scripts/run_benchmarks.sh: line 2: set: pipefail: invalid option name

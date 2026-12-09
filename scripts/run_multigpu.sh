@@ -57,7 +57,7 @@ for sz in sizes:
     print(f"\n=== Strong Scaling Summary: {sz[0]}x{sz[1]}x{sz[2]} ===")
     print(f"{'kernel':<11} {'T1_k(ms)':>10} {'T2_k(ms)':>10} {'k_spdup':>8} {'k_eff':>8} "
           f"{'T1_e2e':>10} {'T2_e2e':>10} {'e2e_sp':>8} {'e2e_eff':>8} {'comm%':>8} {'check':>6}")
-    for k in ["baseline", "coalesced", "tiled", "coarsened", "miss"]:
+    for k in ["baseline", "coalesced", "tiled", "coarsened", "regtile", "warptile", "hybrid", "miss"]:
         r1, r2 = rows.get((sz, k, 1)), rows.get((sz, k, 2))
         if not r1 or not r2:
             continue

@@ -49,6 +49,15 @@ const KernelEntry kRegistry[] = {
     {"coarsened", true, launch_coarsened, blocks_per_sm_coarsened,
      threads_per_block_coarsened,
      "32x128 tiled + C=4 register-coarsened matmul"},
+    {"regtile", true, launch_regtile, blocks_per_sm_regtile,
+     threads_per_block_regtile,
+     "128x128 tiled + 8x8 2D register-tiled matmul (float4)"},
+    {"warptile", true, launch_warptile, blocks_per_sm_warptile,
+     threads_per_block_warptile,
+     "128x128 block / 64x32 warp / 2x2 x (4x4) thread warp-tiled matmul"},
+    {"hybrid", true, launch_hybrid, blocks_per_sm_hybrid,
+     threads_per_block_hybrid,
+     "256x128 warp-tiled + 8x8 reg-tiled + float4 + double-buffered smem"},
     {"miss", true, launch_miss, blocks_per_sm_miss, threads_per_block_miss,
      "Over-coarsened C=256 kernel (register spills / low occupancy)"},
 };
@@ -83,7 +92,7 @@ void print_usage(const char* prog) {
         "  --D <int>           Document vectors (default: 50000)\n"
         "  --K <int>           Embedding dimension (default: 384)\n"
         "  --seed <uint64>     RNG seed (default: 1)\n"
-        "  --kernel <name>     cpu|baseline|coalesced|tiled|coarsened|miss|all\n"
+        "  --kernel <name>     cpu|baseline|coalesced|tiled|coarsened|regtile|warptile|hybrid|miss|all\n"
         "  --warmup <int>      Warmup launches (default: 5)\n"
         "  --reps <int>        Timed repetitions (default: 15)\n"
         "  --verify-rows <int> Rows verified vs FP64 CPU ref (0=auto)\n"

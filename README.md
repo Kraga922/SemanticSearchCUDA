@@ -18,6 +18,11 @@ Implemented variants:
 - `tiled` (V2): `32x32` shared-memory tiling (`Qs` and `Ds`).
 - `coarsened` (V3): `32x128` shared-memory tiling + 4-column register thread coarsening.
 - `miss` (V4): Intentional negative-result over-coarsening experiment (`C=256`, 255 regs/thread, local-memory spills).
+- `regtile` (V5): `128x128` shared-memory tiling + `8x8` 2D register tiling per thread (`BK=8`, 256 threads), 128-bit `float4` shared/global accesses when `K % 4 == 0` and `D % 4 == 0` (scalar bounds-checked path otherwise). Cuts shared loads/FMA from `1.25` (`coarsened`) to `0.25`.
+- `warptile` (V6): Warp tiling, ported from Colin's Lab 3 (MLP option) v4 kernel: `128x128` block tile, `64x32` warp tile, lanes laid out `8x4`, each thread owning `2x2` sub-tiles of `4x4` (64 outputs). Same `0.25` shared loads/FMA as `regtile`, but a warp reads `8 + 4` instead of `4 + 32` distinct `float4`s from shared memory per k-step (~1.5x less shared-memory bandwidth). Same float4/scalar paths as `regtile`. Template in `src/warptile.cuh`, shared with the sweep in `bench/gemm_bench.cu`.
+- `hybrid` (V7): Combines all of the above with one new method: `256x128` block tile, `BK=8`, 512 threads, `warptile`'s warp/lane layout, `regtile`'s 8x8 register tile and float4 paths, plus double-buffered shared memory (2 stages; the global loads of tile t+1 are staged in 8 registers while tile t is computed, one `__syncthreads` per k-step). The bigger tile doubles global reuse but only fits 1 block/SM, so without double buffering each barrier idles the SM; with it the bigger tile pays off. Same template as `warptile` (`kStages = 2`).
+
+Separate measurement tool (not part of `doc_sim`): `make bench` builds `./gemm_bench`, which runs `coarsened`, `regtile`, `warptile`, `hybrid`, an 18-configuration sweep of `warptile` (block tile `BM x BN` in `{64x64, 128x64, 64x128, 128x128, 256x128, 128x256}` × `BK` in `{4, 8, 16}`), a 16-configuration "combo" group that crosses lane layout (`wt_*` warp tile vs `rt_*` regtile split) with 1 vs 2 shared-memory stages (`_db`) on the best tile sizes, and cuBLAS `cublasSgemm` on the same data. cuBLAS serves only as an external performance ceiling ("trusted library used only inside the test"); it runs in strict FP32 (`CUBLAS_DEFAULT_MATH` and `CUBLAS_PEDANTIC_MATH`, with `NVIDIA_TF32_OVERRIDE=0`) and is never linked into `doc_sim`. Every result is checked against an FP64 CPU reference before it is timed.
 
 ## 2. Workload and Data Generation
 
@@ -124,7 +129,7 @@ bash scripts/run_multigpu.sh
 | `--D <int>` | `50000` | Number of document vectors (`>= 1`). |
 | `--K <int>` | `384` | Embedding dimension (`>= 1`). |
 | `--seed <uint64>` | `1` | Deterministic RNG seed. |
-| `--kernel <name>` | `all` | Kernel to run: `cpu`, `baseline`, `coalesced`, `tiled`, `coarsened`, `miss`, or `all`. |
+| `--kernel <name>` | `all` | Kernel to run: `cpu`, `baseline`, `coalesced`, `tiled`, `coarsened`, `regtile`, `warptile`, `hybrid`, `miss`, or `all`. |
 | `--warmup <int>` | `5` | Number of warmup launches before timing (`>= 0`). |
 | `--reps <int>` | `15` | Number of timed repetitions (`>= 1`). |
 | `--verify-rows <int>` | `0` (auto) | Number of query rows checked against FP64 CPU reference (`0` = automatic policy). |
@@ -183,12 +188,12 @@ Measured on NVIDIA L4 (`c0604a-s6`, Slurm job `53436421`, 4-core CPU host with `
 | Device / Compute Capability | NVIDIA L4 (`8.9`) | `c0606a-s11` |
 | SM Count / L2 Size | 58 SMs / 48.00 MiB | 1536 max threads/SM, 22.03 GiB VRAM |
 | Theoretical Memory BW | 300.05 GB/s | 6251.00 MHz × 192-bit bus |
-| Measured D2D Copy Ceiling | 230.56 GB/s | 76.85% of 300 GB/s peak (from `results/benchmarks.csv`) |
+| Measured D2D Copy Ceiling | 230.56 GB/s | 76.85% of 300 GB/s peak (from `results/run1/benchmarks.csv`) |
 | CUDA Runtime / Driver | 12.8 / 13.2 | Driver 580.178.04 |
 
 ### Default L4 Kernel Performance (`Q=1000, D=50000, K=384, seed=1`, `warmup=5, reps=15`)
 
-From [results/benchmarks.csv](results/benchmarks.csv). CPU reference (`subset` 256 of 1000 rows): estimated full-Q 1T = `17792.0 ms`, OMP (4 threads) = `3652.41 ms`.
+From [results/run1/benchmarks.csv](results/run1/benchmarks.csv). CPU reference (`subset` 256 of 1000 rows): estimated full-Q 1T = `17792.0 ms`, OMP (4 threads) = `3652.41 ms`.
 
 | Kernel | Check (`rel_err`) | Kernel Median (ms) | Kernel IQR (ms) | Speedup vs Baseline | E2E Median (ms) | E2E vs CPU (1T / OMP) | Achieved GFLOP/s (% L4) | Min-Bytes BW (GB/s, % Peak / % Copy) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -226,7 +231,7 @@ From [results/benchmarks.csv](results/benchmarks.csv). CPU reference (`subset` 2
 
 ### Nsight Compute & `ptxas -v` Profiling (`Q=1000, D=50000, K=384`)
 
-Profiled with `ncu --set full --launch-skip 2 --launch-count 1` ([results/ncu_summary.log](results/ncu_summary.log)) and `nvcc --ptxas-options=-v` ([results/ptxas_verbose.log](results/ptxas_verbose.log)).
+Profiled with `ncu --set full --launch-skip 2 --launch-count 1` ([results/run1/ncu_summary.log](results/run1/ncu_summary.log)) and `nvcc --ptxas-options=-v` ([results/run1/ptxas_verbose.log](results/run1/ptxas_verbose.log)).
 
 | Kernel | Regs/Thr | Spills (S/L) | Smem/Blk | Theo. Occ | Ach. Occ | SM (%) | Mem (%) | DRAM (%) | L1/TEX (%) | DRAM BW (GB/s) | Limiting Resource |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -238,9 +243,9 @@ Profiled with `ncu --set full --launch-skip 2 --launch-count 1` ([results/ncu_su
 
 ### Multi-GPU Strong Scaling (Optional Extension — Verified on 2× NVIDIA L4)
 
-Measured on `c0606a-s11` (Slurm job `53890700`, 2× NVIDIA L4) via `bash scripts/run_multigpu.sh` ([results/multigpu.csv](results/multigpu.csv), [results/multigpu.log](results/multigpu.log)). Query rows $Q$ are partitioned evenly across $p$ GPUs (`q_local = Q / p + (g < Q % p ? 1 : 0)`), $D$ is replicated per GPU, and each GPU computes its $q_{\text{local}} \times D$ output slice concurrently via OpenMP host threads and per-GPU streams.
+Measured on `c0606a-s11` (Slurm job `53890700`, 2× NVIDIA L4) via `bash scripts/run_multigpu.sh` ([results/run1/multigpu.csv](results/run1/multigpu.csv), [results/run1/multigpu.log](results/run1/multigpu.log)). Query rows $Q$ are partitioned evenly across $p$ GPUs (`q_local = Q / p + (g < Q % p ? 1 : 0)`), $D$ is replicated per GPU, and each GPU computes its $q_{\text{local}} \times D$ output slice concurrently via OpenMP host threads and per-GPU streams.
 
-- **2-GPU correctness & memory safety:** All 5 kernels passed on `97x211x131` (`rel_err = 2.069103e-07`), `1000x5000x300` (`3.097584e-07`), `513x12345x257, seed=42` (`2.871352e-07`), `1000x50000x384` (`3.510368e-07`), and `4096x32768x384` (`3.507510e-07`). `compute-sanitizer --tool memcheck` on `97x211x131` with `--gpus 2` reported **`ERROR SUMMARY: 0 errors`** ([results/multigpu.log](results/multigpu.log)).
+- **2-GPU correctness & memory safety:** All 5 kernels passed on `97x211x131` (`rel_err = 2.069103e-07`), `1000x5000x300` (`3.097584e-07`), `513x12345x257, seed=42` (`2.871352e-07`), `1000x50000x384` (`3.510368e-07`), and `4096x32768x384` (`3.507510e-07`). `compute-sanitizer --tool memcheck` on `97x211x131` with `--gpus 2` reported **`ERROR SUMMARY: 0 errors`** ([results/run1/multigpu.log](results/run1/multigpu.log)).
 
 #### Strong Scaling (`1 GPU` vs `2 GPUs`, Fixed Workload)
 
@@ -277,7 +282,7 @@ For `Q=1000, D=50000, K=384`:
 
 ### Theoretical Occupancy Analysis (Queried L4 Limits)
 
-From `./doc_sim --props` ([results/correctness.log](results/correctness.log)), each NVIDIA L4 SM has `1536` max resident threads (`48` warps/SM, warp size `32`), `65,536` 32-bit registers/SM (`65,536` max/block), `102,400 B` (`100.0 KiB`) shared memory/SM (`49,152 B` default max/block), and a `16` blocks/SM architectural cap (`sm_89`). Using `ptxas -v` ([results/ptxas_verbose.log](results/ptxas_verbose.log)) and `cudaOccupancyMaxActiveBlocksPerMultiprocessor`:
+From `./doc_sim --props` ([results/run1/correctness.log](results/run1/correctness.log)), each NVIDIA L4 SM has `1536` max resident threads (`48` warps/SM, warp size `32`), `65,536` 32-bit registers/SM (`65,536` max/block), `102,400 B` (`100.0 KiB`) shared memory/SM (`49,152 B` default max/block), and a `16` blocks/SM architectural cap (`sm_89`). Using `ptxas -v` ([results/run1/ptxas_verbose.log](results/run1/ptxas_verbose.log)) and `cudaOccupancyMaxActiveBlocksPerMultiprocessor`:
 
 | Kernel | Threads/Blk (`Warps/Blk`) | Regs/Thr (`Regs/Blk`) | Smem/Blk | Max Blks/SM by Threads | Max Blks/SM by Regs | Max Blks/SM by Smem | Resident Blks/SM (`Warps/SM`) | Theoretical Occ (`Warps/48`) | Achieved Occ (`ncu`) | Limiting Resource |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -308,9 +313,19 @@ For `Q=1000, D=50000, K=384`, `coarsened` achieves **7.59x** kernel-only speedup
 
 ## 12. Group Contribution & AI-Use Disclosure
 
-- **Group Contribution Statement:** `[TO BE COMPLETED BY TEAM — add one short paragraph summarizing each member's contribution and confirm repository history matches CONTRIBUTIONS.md]`
+- **Group Contribution Statement:** Krishiv Agarwal did all work up to the initial submission build:
+  - the problem choice and data generator
+  - the FP64 CPU reference and the correctness check
+  - the benchmarking harness
+  - all five kernels (`baseline`, `coalesced`, `tiled`, `coarsened`, `miss`)
+  - the multi-GPU extension
+  - the test, benchmark and multi-GPU scripts
+  - every L4 measurement and profile under `results/`
+  - the README and report
+
+  Colin Keller is responsible for the remaining work from that point on. The file-level ownership is listed in [CONTRIBUTIONS.md](CONTRIBUTIONS.md).
 
 | Team Member | Tool | What it contributed | How it was verified |
 | --- | --- | --- | --- |
-| `[Member 1 Name]` | `[TO BE COMPLETED]` | `[TO BE COMPLETED]` | `[TO BE COMPLETED]` |
-| `[Member 2 Name]` | `[TO BE COMPLETED]` | `[TO BE COMPLETED]` | `[TO BE COMPLETED]` |
+| Krishiv Agarwal | `[TO BE COMPLETED BY KRISHIV]` | `[TO BE COMPLETED BY KRISHIV]` | `[TO BE COMPLETED BY KRISHIV]` |
+| Colin Keller | Claude Code (Anthropic, Claude Opus 5.5) | Helped review the existing code and docs, and helped write the `regtile`, `warptile` (ported from Colin's Lab 3) and `hybrid` kernels, the `gemm_bench` cuBLAS comparison and the L4 job script. | All new kernels pass the FP64 correctness check and `compute-sanitizer`; final numbers come from the L4 run. |
