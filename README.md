@@ -69,10 +69,13 @@ cd SemanticSearchCUDA
 # Release build (-O3 -lineinfo -arch=sm_89 -std=c++17 -Xcompiler "-fopenmp -Wall -Wextra")
 make
 
+# Optional separate measurement binary (tile sweep + strict-FP32 cuBLAS ceiling)
+make bench
+
 # Debug build (-G -g, no -O3)
 make debug
 
-# Remove compiled binary and object files
+# Remove compiled binaries and object files
 make clean
 ```
 
@@ -90,6 +93,9 @@ bash scripts/run_benchmarks.sh
 ./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel coalesced --warmup 5 --reps 15
 ./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel tiled     --warmup 5 --reps 15
 ./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel coarsened --warmup 5 --reps 15
+./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel regtile   --warmup 5 --reps 15
+./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel warptile  --warmup 5 --reps 15
+./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel hybrid    --warmup 5 --reps 15
 ./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel miss      --warmup 5 --reps 15
 
 # 4. Run all kernels with device properties, D2D copy ceiling, and CSV export
@@ -113,12 +119,18 @@ ncu --set full --kernel-name coalesced_kernel       --launch-skip 2 --launch-cou
 ncu --set full --kernel-name tiled_kernel           --launch-skip 2 --launch-count 1 -f -o results/ncu_tiled     ./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel tiled     --reps 3 --warmup 1
 ncu --set full --kernel-name coarsened_tiled_kernel --launch-skip 2 --launch-count 1 -f -o results/ncu_coarsened ./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel coarsened --reps 3 --warmup 1
 ncu --set full --kernel-name coarsened_tiled_kernel --launch-skip 2 --launch-count 1 -f -o results/ncu_miss      ./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel miss      --reps 3 --warmup 1
-ncu --import results/ncu_<kernel>.ncu-rep --page details > results/ncu_summary.log
+ncu --set full --kernel-name regtile_kernel         --launch-skip 2 --launch-count 1 -f -o results/ncu_regtile   ./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel regtile   --reps 3 --warmup 1
+ncu --set full --kernel-name warptile_kernel        --launch-skip 2 --launch-count 1 -f -o results/ncu_warptile  ./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel warptile  --reps 3 --warmup 1
+ncu --set full --kernel-name warptile_kernel        --launch-skip 2 --launch-count 1 -f -o results/ncu_hybrid    ./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --kernel hybrid    --reps 3 --warmup 1
+ncu --import results/ncu_<kernel>.ncu-rep --page details > results/ncu_<kernel>.log
 
 # 10. Multi-GPU strong-scaling experiment (1 GPU vs 2 GPUs, fixed workload)
 bash scripts/run_multigpu.sh
 # Or run directly on 2 GPUs:
 ./doc_sim --Q 1000 --D 50000 --K 384 --seed 1 --gpus 2 --kernel all --csv results/multigpu.csv
+
+# 11. Optional cuBLAS FP32 ceiling & tile-size sweep (separate binary)
+make bench && NVIDIA_TF32_OVERRIDE=0 ./gemm_bench --Q 1000 --D 50000 --K 384 --seed 1 --csv results/gemm_bench.csv
 ```
 
 ## 5. CLI Options
@@ -179,59 +191,67 @@ All kernel variants share the fixed launch and occupancy interface in [src/kerne
 
 ## 10. Results
 
-Measured on NVIDIA L4 (`c0604a-s6`, Slurm job `53436421`, 4-core CPU host with `OMP_NUM_THREADS=4`).
+Measured on NVIDIA L4 (`sm_89`, HiPerGator `hpg-turin`, 4-core CPU host with `OMP_NUM_THREADS=4`). All consolidated raw logs and CSVs are stored under `results/`.
 
 ### L4 Hardware & Copy Ceiling (`--props --copy-bench`)
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| Device / Compute Capability | NVIDIA L4 (`8.9`) | `c0606a-s11` |
-| SM Count / L2 Size | 58 SMs / 48.00 MiB | 1536 max threads/SM, 22.03 GiB VRAM |
+| Device / Compute Capability | NVIDIA L4 (`8.9`) | 58 SMs, 22.03 GiB VRAM |
+| SM Limits / L2 Size | 1536 max threads/SM / 48.00 MiB | 65,536 regs/SM, 100 KiB smem/SM |
 | Theoretical Memory BW | 300.05 GB/s | 6251.00 MHz × 192-bit bus |
-| Measured D2D Copy Ceiling | 230.56 GB/s | 76.85% of 300 GB/s peak (from `results/run1/benchmarks.csv`) |
+| Measured D2D Copy Ceiling | 229.84–230.35 GB/s | ~76.6–76.8% of 300 GB/s peak ([results/multigpu.csv](results/multigpu.csv), [results/benchmarks.csv](results/benchmarks.csv)) |
 | CUDA Runtime / Driver | 12.8 / 13.2 | Driver 580.178.04 |
 
 ### Default L4 Kernel Performance (`Q=1000, D=50000, K=384, seed=1`, `warmup=5, reps=15`)
 
-From [results/run1/benchmarks.csv](results/run1/benchmarks.csv). CPU reference (`subset` 256 of 1000 rows): estimated full-Q 1T = `17792.0 ms`, OMP (4 threads) = `3652.41 ms`.
+From 1-GPU rows of [results/multigpu.csv](results/multigpu.csv) covering all 8 variants back-to-back (independently confirmed in [results/benchmarks.csv](results/benchmarks.csv), where `hybrid` reached `3.5215 ms` / `49.58x`). CPU reference (`subset` 256 of 1000 rows): estimated full-Q 1T = `17180.1 ms`, OMP (4 threads) = `4038.67 ms`.
 
 | Kernel | Check (`rel_err`) | Kernel Median (ms) | Kernel IQR (ms) | Speedup vs Baseline | E2E Median (ms) | E2E vs CPU (1T / OMP) | Achieved GFLOP/s (% L4) | Min-Bytes BW (GB/s, % Peak / % Copy) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `baseline` | PASS (`3.510368e-07`) | 174.5377 | 1.7404 | 1.00x | 184.0884 | 96.65x / 19.84x | 220.01 (0.73%) | 1.59 (0.53% / 0.69%) |
-| `coalesced` | PASS (`3.510368e-07`) | 47.4235 | 2.4387 | 3.68x | 56.9585 | 312.37x / 64.12x | 809.73 (2.67%) | 5.87 (1.96% / 2.55%) |
-| `tiled` | PASS (`3.510368e-07`) | 31.0333 | 0.6539 | 5.62x | 41.7063 | 426.60x / 87.57x | 1237.38 (4.08%) | 8.97 (2.99% / 3.89%) |
-| `coarsened` | PASS (`3.510368e-07`) | 22.9808 | 0.0491 | 7.59x | 33.6968 | 528.00x / 108.39x | 1670.96 (5.51%) | 12.11 (4.04% / 5.25%) |
-| `miss` | PASS (`3.510368e-07`) | 80.5858 | 0.5480 | 2.17x | 78.7920 | 225.81x / 46.36x | 476.51 (1.57%) | 3.45 (1.15% / 1.50%) |
+| `baseline` | PASS (`3.510368e-07`) | 175.4787 | 3.0342 | 1.00x | 186.8980 | 91.92x / 21.61x | 218.83 (0.72%) | 1.59 (0.53% / 0.69%) |
+| `coalesced` | PASS (`3.510368e-07`) | 46.0093 | 1.1279 | 3.81x | 56.5316 | 303.90x / 71.44x | 834.61 (2.75%) | 6.05 (2.02% / 2.63%) |
+| `tiled` | PASS (`3.510368e-07`) | 30.7957 | 0.1854 | 5.70x | 41.1698 | 417.30x / 98.10x | 1246.93 (4.12%) | 9.04 (3.01% / 3.93%) |
+| `coarsened` | PASS (`3.510368e-07`) | 22.9960 | 0.7785 | 7.63x | 32.5559 | 527.71x / 124.05x | 1669.86 (5.51%) | 12.10 (4.03% / 5.27%) |
+| `regtile` | PASS (`3.510368e-07`) | 5.0893 | 0.9333 | 34.48x | 15.9399 | 1077.81x / 253.37x | 7545.27 (24.90%) | 54.69 (18.23% / 23.79%) |
+| `warptile` | PASS (`3.510368e-07`) | 4.6019 | 0.9058 | 38.13x | 16.0723 | 1068.93x / 251.28x | 8344.46 (27.54%) | 60.48 (20.16% / 26.32%) |
+| `hybrid` | PASS (`3.510368e-07`) | **3.7745** | 1.2775 | **46.49x** | **15.5104** | **1107.65x / 260.38x** | **10173.63 (33.58%)** | **73.74 (24.58% / 32.08%)** |
+| `miss` | PASS (`3.510368e-07`) | 80.5118 | 0.8141 | 2.18x | 78.4831 | 218.90x / 51.46x | 476.95 (1.57%) | 3.46 (1.15% / 1.50%) |
 
 ### Transpose Standalone (`D=50000, K=384`)
 
 | Metric | Value |
 | --- | --- |
-| Median (ms) | 0.6997 ms |
-| Effective BW (GB/s, % peak) | 219.52 GB/s (73.17% of 300 GB/s peak) |
+| Median (ms) | 0.7004 ms (`0.6963 ms` in [results/benchmarks.csv](results/benchmarks.csv)) |
+| Effective BW (GB/s, % peak) | 219.30 GB/s (`73.10%` of 300 GB/s peak) |
 
-### Multi-Size Benchmark Summary (`scripts/run_benchmarks.sh`, `seed=1, warmup=5, reps=15`)
+### Multi-Size Benchmark Summary (`seed=1, warmup=5, reps=15`)
 
-| Size (`Q x D x K`) | `baseline` (ms) | `coalesced` (ms, vs base) | `tiled` (ms, vs base) | `coarsened` (ms, vs base) | `miss` (ms, vs base) | Best E2E vs OMP 4t |
-| --- | --- | --- | --- | --- | --- | --- |
-| `97x211x131` (ragged) | 0.0184 | **0.0123 (1.50x)** | 0.0185 (1.00x) | 0.0379 (0.49x) | 0.7117 (0.03x) | 9.30x (`coalesced`) |
-| `1000x5000x300` (ragged) | 4.6348 | 1.7417 (2.66x) | 2.1617 (2.14x) | **1.4354 (3.23x)** | 6.7060 (0.69x) | 89.46x (`coarsened`) |
-| `1000x50000x384` (default) | 174.5377 | 47.4235 (3.68x) | 31.0333 (5.62x) | **22.9808 (7.59x)** | 80.5858 (2.17x) | 108.39x (`coarsened`) |
-| `4096x32768x384` (large) | 462.0933 | 88.4061 (5.23x) | 79.6119 (5.80x) | **55.9053 (8.27x)** | 208.1966 (2.22x) | 120.47x (`coarsened`) |
+Small sizes from [results/benchmarks.csv](results/benchmarks.csv); large sizes from 1-GPU [results/multigpu.csv](results/multigpu.csv):
 
-### Optimization Log (`Q=1000, D=50000, K=384, seed=1`, compiler flags unchanged across V0–V4)
+| Size (`Q x D x K`) | `baseline` (ms) | `coalesced` (ms, vs base) | `tiled` (ms, vs base) | `coarsened` (ms, vs base) | `regtile` (ms, vs base) | `warptile` (ms, vs base) | `hybrid` (ms, vs base) | `miss` (ms, vs base) | Best E2E vs OMP 4t |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `97x211x131` (ragged) | 0.0184 | **0.0123 (1.50x)** | 0.0185 (0.99x) | 0.0379 (0.49x) | 0.0285 (0.65x) | 0.0327 (0.56x) | 0.0422 (0.44x) | 0.7117 (0.03x) | 7.53x (`baseline`) |
+| `1000x5000x300` (ragged) | 4.6356 | 1.6340 (2.84x) | 2.2118 (2.10x) | 1.4400 (3.22x) | 0.2386 (19.43x) | 0.2396 (19.35x) | **0.2304 (20.12x)** | 6.6858 (0.69x) | 146.75x (`hybrid`) |
+| `1000x50000x384` (default) | 175.4787 | 46.0093 (3.81x) | 30.7957 (5.70x) | 22.9960 (7.63x) | 5.0893 (34.48x) | 4.6019 (38.13x) | **3.7745 (46.49x)** | 80.5118 (2.18x) | 260.38x (`hybrid`) |
+| `4096x32768x384` (large) | 462.0849 | 87.4569 (5.28x) | 79.2595 (5.83x) | 54.2106 (8.52x) | 13.4113 (34.45x) | 13.4852 (34.27x) | **11.7187 (39.43x)** | 208.1362 (2.22x) | 302.00x (`hybrid`) |
+
+### Optimization Log (`Q=1000, D=50000, K=384, seed=1`, compiler flags unchanged across V0–V7)
 
 | Version | Optimization | Hypothesis | Before median (ms) | After median (ms) | Speedup (vs prev / vs V0) | Correctness | Explanation |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| V0 | Naive GPU `baseline` | N/A (simplest correct kernel on natural `D x K` layout) | N/A | 174.5377 | 1.00x / 1.00x | PASS (`3.51e-07`) | Uncoalesced stride-`K` reads on `D` saturate L1/TEX (`97.30%`), limiting IPC to `0.11`. |
-| V1 | `transpose` + `coalesced` | Transposing `D -> D_T` (`K x D`) makes warp reads contiguous along `D`, eliminating sector amplification. | 174.5377 | 47.4235 | 3.68x / 3.68x | PASS (`3.51e-07`) | L1/TEX drops to `52.89%`; kernel streams cleanly at `286.92 GB/s` DRAM (`95.72%` peak). |
-| V2 | `tiled` (`32x32` shared memory) | Caching `32x32` tiles of `Q` and `D_T` in shared memory reuses loads 32x, cutting DRAM traffic by ~tile factor. | 47.4235 | 31.0333 | 1.53x / 5.62x | PASS (`3.51e-07`) | DRAM traffic drops from `12.48 GB` to `3.44 GB` (`41.26%` DRAM peak); SM% rises to `80.49%`. |
-| V3 | `coarsened` (`32x128`, `C=4` cols/thread) | Keeping `Q` in registers across `C=4` columns cuts shared loads/FMA from `2.0` to `1.25` and adds 4-way ILP. | 31.0333 | 22.9808 | 1.35x / 7.59x | PASS (`3.51e-07`) | Executed IPC rises to `0.97` with `0` spills (`54` regs/thread) and balanced SM/memory (`74.47%`). |
-| V4 | `miss` (`C=256`, `<8,2,16,256>`) | Extreme coarsening intended to trigger register pressure, spills, and low occupancy. | 22.9808 | 80.5858 | 0.29x / 2.17x | PASS (`3.51e-07`) | Hits `255`-reg cap, forces `80.52 MB` local spills (`51.01%` L1/TEX sectors), occupancy drops to `16.62%`. |
+| V0 | Naive GPU `baseline` | N/A (simplest correct kernel on natural `D x K` layout) | N/A | 175.4787 | 1.00x / 1.00x | PASS (`3.51e-07`) | Uncoalesced stride-`K` reads on `D` saturate L1/TEX (`97.30%`), limiting IPC to `0.11`. |
+| V1 | `transpose` + `coalesced` | Transposing `D -> D_T` (`K x D`) makes warp reads contiguous along `D`, eliminating sector amplification. | 175.4787 | 46.0093 | 3.81x / 3.81x | PASS (`3.51e-07`) | L1/TEX drops to `52.89%`; kernel streams cleanly at `286.92 GB/s` DRAM (`95.72%` peak). |
+| V2 | `tiled` (`32x32` shared memory) | Caching `32x32` tiles of `Q` and `D_T` in shared memory reuses loads 32x, cutting DRAM traffic by ~tile factor. | 46.0093 | 30.7957 | 1.49x / 5.70x | PASS (`3.51e-07`) | DRAM traffic drops from `12.48 GB` to `3.44 GB` (`41.26%` DRAM peak); SM% rises to `80.49%`. |
+| V3 | `coarsened` (`32x128`, `C=4` cols/thread) | Keeping `Q` in registers across `C=4` columns cuts shared loads/FMA from `2.0` to `1.25` and adds 4-way ILP. | 30.7957 | 22.9960 | 1.34x / 7.63x | PASS (`3.51e-07`) | Executed IPC rises to `0.97` with `0` spills (`54` regs/thread) and balanced SM/memory (`74.47%`). |
+| V4 | `miss` (`C=256`, `<8,2,16,256>`) | Extreme coarsening intended to trigger register pressure, spills, and low occupancy. | 22.9960 | 80.5118 | 0.29x / 2.18x | PASS (`3.51e-07`) | Hits `255`-reg cap, forces `80.52 MB` local spills (`51.01%` L1/TEX sectors), occupancy drops to `16.62%`. |
+| V5 | `regtile` (`128x128`, `8x8`/thread, `float4`) | `8x8` 2D register tiling cuts shared loads/FMA from `1.25` to `0.25` and adds 64-way FMA ILP. | 22.9960 | 5.0893 | 4.52x / 34.48x | PASS (`3.51e-07`) | IPC jumps `0.97 -> 2.41` (`127` regs, `0` spills); bottleneck shifts to DRAM (`84.89%`, `254.45 GB/s`). |
+| V6 | `warptile` (`64x32` warp tile, Lab 3 v4 port) | Cutting shared wavefronts (`4` vs `6` per tile) should relieve shared-memory pressure. | 5.0893 | 4.6019 | 1.11x / 38.13x | PASS (`3.51e-07`) | Within IQR/clock noise (at locked `ncu` clocks: `3.83 ms` vs `3.74 ms`) because V5 is already DRAM-bound. |
+| V7 | `hybrid` (`256x128`, warp+reg tile + `float4` + 2-stage smem) | Doubling `BM` halves DRAM re-streaming of `D_T`; 2-stage double buffering hides barrier stalls at 1 blk/SM. | 4.6019 | **3.7745** | 1.22x / **46.49x** | PASS (`3.51e-07`) | DRAM traffic drops `0.95 -> 0.58 GB` (`59.35%` DRAM), SM hits `69.54%` (`IPC = 2.82`, `ncu` `3.27 ms`). |
 
-### Nsight Compute & `ptxas -v` Profiling (`Q=1000, D=50000, K=384`)
+### Nsight Compute, `ptxas -v`, and `gemm_bench` Profiling (`Q=1000, D=50000, K=384`)
 
-Profiled with `ncu --set full --launch-skip 2 --launch-count 1` ([results/run1/ncu_summary.log](results/run1/ncu_summary.log)) and `nvcc --ptxas-options=-v` ([results/run1/ptxas_verbose.log](results/run1/ptxas_verbose.log)).
+Profiled with `ncu --set full --launch-skip 2 --launch-count 1` ([results/ncu_summary.log](results/ncu_summary.log), [results/ncu_regtile.log](results/ncu_regtile.log), [results/ncu_warptile.log](results/ncu_warptile.log), [results/ncu_hybrid.log](results/ncu_hybrid.log)) and `nvcc --ptxas-options=-v` ([results/ptxas_verbose.log](results/ptxas_verbose.log)).
 
 | Kernel | Regs/Thr | Spills (S/L) | Smem/Blk | Theo. Occ | Ach. Occ | SM (%) | Mem (%) | DRAM (%) | L1/TEX (%) | DRAM BW (GB/s) | Limiting Resource |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -240,29 +260,40 @@ Profiled with `ncu --set full --launch-skip 2 --launch-count 1` ([results/run1/n
 | `tiled` | 36 | 0 / 0 B | 8.32 KB | 66.67% | 65.28% | 80.49% | 80.49% | 41.26% | 80.80% | 123.69 | Balanced SM + L1/shared LSU pipe |
 | `coarsened` | 54 | 0 / 0 B | 20.61 KB | 66.67% | 65.13% | 74.47% | 74.47% | 56.64% | 74.72% | 169.79 | Balanced SM + shared/DRAM (`ncu`: well-balanced) |
 | `miss` | 255 | 248 / 248 B | 32.86 KB | 16.67% | 16.62% | 19.05% | 19.05% | 11.41% | 19.64% | 34.21 | Latency/occupancy-bound (16.6% occ + 80.5 MB local spills) |
+| `regtile` | 127 | 0 / 0 B | 8.32 KB | 33.33% | 33.04% | 59.76% | 84.89% | 84.89% | 52.54% | 254.45 | Memory-bound (DRAM BW > 80%) |
+| `warptile` | 115 | 0 / 0 B | 8.32 KB | 33.33% | 33.15% | 56.32% | 82.84% | 82.84% | 50.04% | 248.30 | Memory-bound (DRAM BW > 80%) |
+| `hybrid` | 128 | 0 / 0 B | 24.83 KB | 33.33% | 33.32% | 69.54% | 59.35% | 59.35% | 58.52% | 177.88 | Compute-bound (FMA pipe at 60.6%, IPC = 2.82) |
+
+In the separate `gemm_bench` comparison ([results/gemm_bench.csv](results/gemm_bench.csv), [results/gemm_bench.log](results/gemm_bench.log)) with strict FP32 cuBLAS (`NVIDIA_TF32_OVERRIDE=0`), `hybrid` reached **108.2%** (`4.3940 ms` vs `4.7523 ms` cuBLAS) at `1000x50000x384` and **98.3%** (`12.5061 ms` vs `12.2962 ms` cuBLAS) at `4096x32768x384`, while the single-stage `wt_256x128_bk16` sweep configuration hit `4.1646 ms` (**114.1%**) and `12.1876 ms` (**100.9%**).
 
 ### Multi-GPU Strong Scaling (Optional Extension — Verified on 2× NVIDIA L4)
 
-Measured on `c0606a-s11` (Slurm job `53890700`, 2× NVIDIA L4) via `bash scripts/run_multigpu.sh` ([results/run1/multigpu.csv](results/run1/multigpu.csv), [results/run1/multigpu.log](results/run1/multigpu.log)). Query rows $Q$ are partitioned evenly across $p$ GPUs (`q_local = Q / p + (g < Q % p ? 1 : 0)`), $D$ is replicated per GPU, and each GPU computes its $q_{\text{local}} \times D$ output slice concurrently via OpenMP host threads and per-GPU streams.
+Measured on 2× NVIDIA L4 via `bash scripts/run_multigpu.sh` ([results/multigpu.csv](results/multigpu.csv), [results/multigpu.log](results/multigpu.log)). Query rows $Q$ are partitioned evenly across $p$ GPUs (`q_local = Q / p + (g < Q % p ? 1 : 0)`), $D$ is replicated per GPU, and each GPU computes its $q_{\text{local}} \times D$ output slice concurrently via OpenMP host threads and per-GPU streams.
 
-- **2-GPU correctness & memory safety:** All 5 kernels passed on `97x211x131` (`rel_err = 2.069103e-07`), `1000x5000x300` (`3.097584e-07`), `513x12345x257, seed=42` (`2.871352e-07`), `1000x50000x384` (`3.510368e-07`), and `4096x32768x384` (`3.507510e-07`). `compute-sanitizer --tool memcheck` on `97x211x131` with `--gpus 2` reported **`ERROR SUMMARY: 0 errors`** ([results/run1/multigpu.log](results/run1/multigpu.log)).
+- **2-GPU correctness & memory safety:** All 8 kernels (V0–V7) passed on `97x211x131` (`rel_err = 2.069103e-07`), `1000x5000x300` (`3.097584e-07`), unseen `513x12345x257, seed=42` (`2.871352e-07`), `1000x50000x384` (`3.510368e-07`), and `4096x32768x384` (`3.507510e-07`). `compute-sanitizer --tool memcheck` on `97x211x131` with `--gpus 2` reported **`ERROR SUMMARY: 0 errors`** across all 8 kernels ([results/multigpu.log](results/multigpu.log)).
 
 #### Strong Scaling (`1 GPU` vs `2 GPUs`, Fixed Workload)
 
 | Workload | Kernel | `T1` Kernel (ms) | `T2` Kernel (ms) | Kernel Speedup (`T1/T2`) | Kernel Efficiency (`T1/(2*T2)`) | `T1` E2E (ms) | `T2` E2E (ms) | E2E Speedup | E2E Efficiency | 2-GPU Comm Fraction | Check |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `1000x50000x384` | `baseline` | 174.5840 | 86.6997 | 2.01x | 100.7% | 184.6461 | 100.3336 | 1.84x | 92.0% | 13.66% | PASS |
-| `1000x50000x384` | `coalesced` | 46.7702 | 22.1985 | 2.11x | 105.3% | 56.5242 | 35.1126 | 1.61x | 80.5% | 35.96% | PASS |
-| `1000x50000x384` | `tiled` | 31.2709 | 15.5386 | 2.01x | 100.6% | 41.5292 | 27.6503 | 1.50x | 75.1% | 47.51% | PASS |
-| `1000x50000x384` | `coarsened` | 23.2212 | **11.6630** | **1.99x** | **99.6%** | 32.6107 | **23.9956** | 1.36x | 68.0% | 58.16% | PASS |
-| `1000x50000x384` | `miss` | 80.5734 | 40.1314 | 2.01x | 100.4% | 78.8455 | 48.3176 | 1.63x | 81.6% | 26.04% | PASS |
-| `4096x32768x384` | `baseline` | 462.1179 | 231.1977 | 2.00x | 99.9% | 489.5106 | 255.9874 | 1.91x | 95.6% | 9.68% | PASS |
-| `4096x32768x384` | `coalesced` | 88.1746 | 43.7765 | 2.01x | 100.7% | 104.1825 | 59.2634 | 1.76x | 87.9% | 42.37% | PASS |
-| `4096x32768x384` | `tiled` | 80.0176 | 39.5759 | 2.02x | 101.1% | 105.5028 | 63.0869 | 1.67x | 83.6% | 41.09% | PASS |
-| `4096x32768x384` | `coarsened` | 55.0666 | **27.7541** | **1.98x** | **99.2%** | 77.6233 | **49.6814** | 1.56x | 78.1% | 50.90% | PASS |
-| `4096x32768x384` | `miss` | 208.1933 | 104.1751 | 2.00x | 99.9% | 231.9857 | 126.2012 | 1.84x | 91.9% | 19.78% | PASS |
+| `1000x50000x384` | `baseline` | 175.4787 | 87.2034 | 2.01x | 100.6% | 186.8980 | 97.6361 | 1.91x | 95.7% | 11.61% | PASS |
+| `1000x50000x384` | `coalesced` | 46.0093 | 22.2108 | 2.07x | 103.6% | 56.5316 | 33.5764 | 1.68x | 84.2% | 32.91% | PASS |
+| `1000x50000x384` | `tiled` | 30.7957 | 15.6638 | 1.97x | 98.3% | 41.1698 | 25.7297 | 1.60x | 80.0% | 43.54% | PASS |
+| `1000x50000x384` | `coarsened` | 22.9960 | 11.7587 | 1.96x | 97.8% | 32.5559 | 21.2071 | 1.54x | 76.8% | 52.39% | PASS |
+| `1000x50000x384` | `regtile` | 5.0893 | 1.8671 | 2.73x* | 136.3%* | 15.9399 | 13.6374 | 1.17x | 58.4% | 81.46% | PASS |
+| `1000x50000x384` | `warptile` | 4.6019 | 1.9568 | 2.35x* | 117.6%* | 16.0723 | 13.6262 | 1.18x | 59.0% | 81.16% | PASS |
+| `1000x50000x384` | `hybrid` | 3.7745 | **1.6443** | 2.30x* | 114.8%* | 15.5104 | **13.3103** | 1.17x | 58.3% | 82.57% | PASS |
+| `1000x50000x384` | `miss` | 80.5118 | 40.0222 | 2.01x | 100.6% | 78.4831 | 46.7310 | 1.68x | 84.0% | 23.42% | PASS |
+| `4096x32768x384` | `baseline` | 462.0849 | 231.1972 | 2.00x | 99.9% | 487.7481 | 252.9471 | 1.93x | 96.4% | 8.60% | PASS |
+| `4096x32768x384` | `coalesced` | 87.4569 | 43.2642 | 2.02x | 101.1% | 102.9084 | 57.4513 | 1.79x | 89.6% | 38.04% | PASS |
+| `4096x32768x384` | `tiled` | 79.2595 | 39.0660 | 2.03x | 101.4% | 100.6114 | 59.1304 | 1.70x | 85.1% | 37.46% | PASS |
+| `4096x32768x384` | `coarsened` | 54.2106 | 27.3183 | 1.98x | 99.2% | 75.1621 | 46.6501 | 1.61x | 80.6% | 47.81% | PASS |
+| `4096x32768x384` | `regtile` | 13.4113 | 6.9436 | 1.93x | 96.6% | 35.1345 | 25.4515 | 1.38x | 69.0% | 79.73% | PASS |
+| `4096x32768x384` | `warptile` | 13.4852 | 6.8088 | 1.98x | 99.0% | 35.2513 | 25.7607 | 1.37x | 68.4% | 79.78% | PASS |
+| `4096x32768x384` | `hybrid` | 11.7187 | **5.9348** | **1.97x** | **98.7%** | 34.1381 | **24.7312** | **1.38x** | **69.0%** | 81.59% | PASS |
 
-- **Takeaway:** Compute scales linearly (**1.98x–2.01x** kernel speedup, **~99%–100%** scaling efficiency, reaching `3.29 TFLOP/s` on `1000x50000x384` and `3.71 TFLOP/s` on `4096x32768x384`), while E2E scaling efficiency drops to **68.0%–78.1%** for `coarsened` because replicating the `76.8 MB` `D` matrix and transferring `S` over PCIe consumes **50.90%–58.16%** of 2-GPU E2E runtime.
+\* The superlinear speedups for V5–V7 at `1000x50000x384` are a clock artifact (single-GPU medians are higher due to L4 power/thermal throttling; vs 1-GPU minima `3.64 / 3.73 / 3.13 ms`, speedup is `1.91–1.95x`).
+- **Takeaway:** Kernel compute scales linearly (`1.97x` for `hybrid` at `4096x32768x384`, reaching `23.35 TFLOP/s` aggregate on `1000x50000x384` and `17.37 TFLOP/s` on `4096x32768x384` with **`408.04x` E2E speedup** over 4-thread OpenMP CPU), while PCIe transfers (`~80–83%` of 2-GPU E2E for `hybrid`) bound E2E scaling efficiency to `58.3%–69.0%`.
 
 ## 11. Performance & Roofline Analysis
 
@@ -282,7 +313,7 @@ For `Q=1000, D=50000, K=384`:
 
 ### Theoretical Occupancy Analysis (Queried L4 Limits)
 
-From `./doc_sim --props` ([results/run1/correctness.log](results/run1/correctness.log)), each NVIDIA L4 SM has `1536` max resident threads (`48` warps/SM, warp size `32`), `65,536` 32-bit registers/SM (`65,536` max/block), `102,400 B` (`100.0 KiB`) shared memory/SM (`49,152 B` default max/block), and a `16` blocks/SM architectural cap (`sm_89`). Using `ptxas -v` ([results/run1/ptxas_verbose.log](results/run1/ptxas_verbose.log)) and `cudaOccupancyMaxActiveBlocksPerMultiprocessor`:
+From `./doc_sim --props` ([results/correctness.log](results/correctness.log)), each NVIDIA L4 SM has `1536` max resident threads (`48` warps/SM, warp size `32`), `65,536` 32-bit registers/SM (`65,536` max/block), `102,400 B` (`100.0 KiB`) shared memory/SM (`49,152 B` default max/block), and a `16` blocks/SM architectural cap (`sm_89`). Using `ptxas -v` ([results/ptxas_verbose.log](results/ptxas_verbose.log)) and `cudaOccupancyMaxActiveBlocksPerMultiprocessor`:
 
 | Kernel | Threads/Blk (`Warps/Blk`) | Regs/Thr (`Regs/Blk`) | Smem/Blk | Max Blks/SM by Threads | Max Blks/SM by Regs | Max Blks/SM by Smem | Resident Blks/SM (`Warps/SM`) | Theoretical Occ (`Warps/48`) | Achieved Occ (`ncu`) | Limiting Resource |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -291,39 +322,43 @@ From `./doc_sim --props` ([results/run1/correctness.log](results/run1/correctnes
 | `tiled` | 1024 (32) | 36 (36,864) | 8,320 B | 1 | 1 | 12 | 1 (32) | **66.7%** | 65.28% | Block size (`1024` > half of `1536`) |
 | `coarsened` | 1024 (32) | 54 (55,296) | 20,608 B | 1 | 1 | 4 | 1 (32) | **66.7%** | 65.13% | Block size (`1024`) & regs (`55,296`) |
 | `miss` | 128 (4) | 255 (32,640) | 32,864 B | 12 | 2 | 3 | 2 (8) | **16.7%** | 16.62% | Registers (`255/thr` -> `2` blks max) |
+| `regtile` | 256 (8) | 127 (32,512) | 8,320 B | 6 | 2 | 7 | 2 (16) | **33.3%** | 33.04% | Registers (`127/thr`) |
+| `warptile` | 256 (8) | 115 (29,440) | 8,320 B | 6 | 2 | 7 | 2 (16) | **33.3%** | 33.15% | Registers |
+| `hybrid` | 512 (16) | 128 (65,536) | 24,832 B | 3 | 1 | 1 | 1 (16) | **33.3%** | 33.32% | Registers (`128 × 512` = RF) & smem (2 stages) |
 
-Notice that higher occupancy alone does not guarantee higher speed: `baseline` (`100%` theoretical, `97.87%` achieved) is the slowest valid kernel because its warps stall on uncoalesced global memory requests, whereas `coarsened` (`66.7%` theoretical, `65.13%` achieved) is `7.59x` faster because 32 active warps/SM with 4-way ILP and shared-memory reuse suffice to hide latency without register spills. Conversely, dropping occupancy to `16.7%` in `miss` alongside `80.52 MB` of local-memory spill traffic starves the SM warp schedulers and degrades runtime by `3.51x`.
+Notice that higher occupancy alone does not guarantee higher speed: `baseline` (`100%` theoretical, `97.87%` achieved) is the slowest valid kernel because its warps stall on uncoalesced global memory requests, while `hybrid` (`33.3%` occupancy) reaches `46.49x` speedup over `baseline` by keeping 64 independent accumulators per thread in registers (`IPC = 2.82`) and overlapping double-buffered global loads with FMAs. Conversely, dropping occupancy to `16.7%` in `miss` alongside `80.52 MB` of local-memory spill traffic starves the SM warp schedulers (`0.33` IPC) and degrades runtime by `3.50x` vs `coarsened`.
 
 ### Comparison Against L4 Peaks & Measured Copy Ceiling
 
-- On the L4 roofline (ridge point $= \frac{30300\text{ GFLOP/s}}{300\text{ GB/s}} = 101\text{ FLOP/B}$; effective copy-ceiling ridge $= \frac{30300}{230.56} = 131.4\text{ FLOP/B}$):
-  - `coalesced` achieves `809.73 GFLOP/s` (`2.67%` of `30.3 TFLOPS`) while saturating `286.92 GB/s` DRAM bandwidth in `ncu` (`95.72%` of `300 GB/s`, exceeding the single-stream D2D copy ceiling of `230.56 GB/s` due to concurrent read/L2 behavior).
-  - `coarsened` achieves `1670.96 GFLOP/s` (`5.51%` of `30.3 TFLOPS`, `1937.50 GFLOP/s` inside `ncu` single-launch duration) and `12.11 GB/s` algorithmic min-bytes BW (`4.04%` of `300 GB/s`, `5.25%` of `230.56 GB/s`), while actual DRAM throughput in `ncu` is `169.79 GB/s` (`56.64%` of L4 peak).
+- On the L4 roofline (ridge point $= \frac{30300\text{ GFLOP/s}}{300\text{ GB/s}} = 101\text{ FLOP/B}$; effective copy-ceiling ridge $= \frac{30300}{229.84} = 131.8\text{ FLOP/B}$):
+  - `coalesced` achieves `834.61 GFLOP/s` (`2.75%` of `30.3 TFLOPS`) while saturating `286.92 GB/s` DRAM bandwidth in `ncu` (`95.72%` of `300 GB/s`, exceeding the single-stream D2D copy ceiling of `229.84 GB/s` due to concurrent read/L2 behavior).
+  - `coarsened` achieves `1669.86 GFLOP/s` (`5.51%` of `30.3 TFLOPS`, `1937.50 GFLOP/s` inside `ncu`) and balanced SM/memory utilization (`74.47%`).
+  - `regtile` and `warptile` reach `7.55–8.34 TFLOP/s` (`24.9–27.5%` of boost peak) and become DRAM-bound at `254.45 / 248.30 GB/s` (`84.9% / 82.8%` of `300 GB/s`).
+  - `hybrid` (`256x128`, double-buffered) cuts DRAM traffic to `177.88 GB/s` (`59.35%`) and reaches **`10.17 TFLOP/s`** (`33.58%` of `30.3 TFLOPS` boost peak; `60%` of the L4's `1.35 GHz` sustained `ncu` clock peak) with `AI_DRAM ≈ 66.0 FLOP/B`.
 
 ### Amdahl's Law: Kernel-Only vs. End-to-End Speedup
 
-For `Q=1000, D=50000, K=384`, `coarsened` achieves **7.59x** kernel-only speedup over `baseline` (`174.54 ms -> 22.98 ms`), whereas end-to-end speedup over `baseline` is **5.46x** (`184.09 ms -> 33.70 ms`), and speedup vs. 4-thread OMP CPU is **108.39x** (vs. `528.00x` against 1-thread CPU). The fixed serial PCIe/layout portion per run is `H2D (3.57 ms) + transpose (0.55 ms) + D2H (9.30 ms) = 13.42 ms` (~40% of `coarsened` E2E time). By Amdahl's law, even an infinitely fast compute kernel cannot reduce E2E time below `~13.4 ms` (`~272x` vs. 4T CPU), and `D2H` of the `200 MB` score matrix $S$ alone accounts for `~69%` of that non-compute floor.
+For `Q=1000, D=50000, K=384` ([results/multigpu.csv](results/multigpu.csv)), `coarsened` achieves **7.63x** kernel-only speedup over `baseline` (`175.48 ms -> 23.00 ms`) and **124.05x** E2E speedup vs. 4-thread OpenMP CPU. `hybrid` accelerates the kernel further to **46.49x** (`3.77 ms`; `3.52 ms` / `49.58x` in [results/benchmarks.csv](results/benchmarks.csv)) and pushes E2E speedup vs. 4-thread OpenMP CPU to **260.38x** (`1107.65x` vs. 1-thread CPU), at which point fixed serial overhead (`H2D 3.18 ms + transpose 0.64 ms + D2H 8.55 ms = 12.36 ms`, `~80%` of E2E) limits additional E2E speedup near the Amdahl ceiling (`4038.67 / 12.36 ≈ 327x`).
 
 ### Why Each Optimization Helped or Hurt
 
-1. **`coalesced` (`174.54 ms -> 47.42 ms`, `3.68x`):** Eliminating the stride-`K` uncoalesced read on $D$ removes L1/TEX sector amplification (`L1/TEX` drops from `97.30%` to `52.89%`) and turns the kernel into a clean streaming DRAM workload (`286.92 GB/s`, `95.72%` DRAM utilization), raising IPC from `0.11` to `0.74`.
-2. **`tiled` (`47.42 ms -> 31.03 ms`, `5.62x` vs. baseline):** Staging `32x32` tiles of $Q$ and $D^T$ in shared memory cuts DRAM traffic from `12.48 GB` to `3.44 GB` (`DRAM%` drops from `95.72%` to `41.26%`), lifting SM utilization from `52.88%` to `80.49%` even though `1024`-thread blocks reduce theoretical occupancy from `100%` to `66.67%`. On tiny `97x211x131`, `tiled` (`0.0185 ms`) is slower than `coalesced` (`0.0123 ms`) because `7x4 = 28` blocks leave over half of the L4's `58` SMs idle.
-3. **`coarsened` (`C=4`, `31.03 ms -> 22.98 ms`, `7.59x` vs. baseline):** Computing `4` output columns per thread while holding $Q$ in registers cuts shared-memory loads per FMA from `2.0` to `1.25` and exposes `4`-way FMA ILP (`Executed IPC` rises from `0.76` to `0.97`). `ncu` confirms balanced execution (`74.47%` SM, `74.72%` L1/TEX, `56.64%` DRAM, `0` spills at `54` regs/thread).
-4. **`miss` (empirical coarsening sweep -> `C=256`, `80.59 ms`, `3.51x` slower than `coarsened`):** Testing aggressive coarsening empirically on the L4 (`1000x50000x384`) showed that moderate over-coarsening did **not** spill on Ada (`sm_89`): `C=16` (`72` regs, `50%` occ, `24.42 ms`), `C=32` (`96` regs, `33.3%` occ, `22.82 ms`), and `C=64` (`127` regs, `33.3%` occ, `23.15 ms`) all compiled with `0` spills and kept SMs busy across thousands of blocks. At `C=128` (`168` regs, `25%` occ, `27.01 ms`) occupancy loss began degrading runtime, and at `C=256` (`<8,2,16,256>`) the kernel hit the `255`-register/thread hardware limit, forcing `120 B` stack frame / `248 B` spill stores & loads (`80.52 MB` of local-memory spill traffic in `ncu`, `51.01%` of all L1/TEX sectors) and collapsing achieved occupancy to `16.62%` (`2` blocks/SM × `128` threads), dropping IPC to `0.33` and regressing to `80.59 ms`.
+1. **`coalesced` (`175.48 ms -> 46.01 ms`, `3.81x`):** Eliminating the stride-`K` uncoalesced read on $D$ removes L1/TEX sector amplification (`L1/TEX` drops from `97.30%` to `52.89%`) and turns the kernel into a clean streaming DRAM workload (`286.92 GB/s`, `95.72%` DRAM utilization), raising IPC from `0.11` to `0.74`.
+2. **`tiled` (`46.01 ms -> 30.80 ms`, `5.70x` vs. baseline):** Staging `32x32` tiles of $Q$ and $D^T$ in shared memory cuts DRAM traffic from `12.48 GB` to `3.44 GB` (`DRAM%` drops from `95.72%` to `41.26%`), lifting SM utilization from `52.88%` to `80.49%` even though `1024`-thread blocks reduce theoretical occupancy from `100%` to `66.67%`. On tiny `97x211x131`, `tiled` (`0.0185 ms`) is slower than `coalesced` (`0.0123 ms`) because `7x4 = 28` blocks leave over half of the L4's `58` SMs idle.
+3. **`coarsened` (`C=4`, `30.80 ms -> 23.00 ms`, `7.63x` vs. baseline):** Computing `4` output columns per thread while holding $Q$ in registers cuts shared-memory loads per FMA from `2.0` to `1.25` and exposes `4`-way FMA ILP (`Executed IPC` rises from `0.76` to `0.97`). `ncu` confirms balanced execution (`74.47%` SM, `74.72%` L1/TEX, `56.64%` DRAM, `0` spills at `54` regs/thread).
+4. **`regtile` (`23.00 ms -> 5.09 ms`, `34.48x` vs. baseline):** Switching to `128x128` block tiles with `8x8` register tiling per thread and `float4` loads cuts shared loads/FMA from `1.25` to `0.25` and raises `Executed IPC` to `2.41` (`0` spills at `127` regs), shifting the bottleneck back to DRAM (`254.45 GB/s`, `84.89%`).
+5. **`warptile` (`5.09 ms -> 4.60 ms`, `38.13x` vs. baseline — negative controlled result):** Although warp tiling reduced shared-memory wavefronts, `regtile` was already DRAM-bound rather than shared-memory-bound; at locked `ncu` clocks `warptile` ran `2%` slower (`3.83 ms` vs `3.74 ms`).
+6. **`hybrid` (`4.60 ms -> 3.77 ms`, `46.49x` vs. baseline):** Doubling `BM` to `256` halves DRAM passes over $D^T$ (`DRAM%` drops from `82.84%` to `59.35%`) while 2-stage double buffering overlaps global loads with FMAs to hide barrier latency at 1 block/SM, reaching **`2.82` IPC** (`3.27 ms` locked `ncu` time).
+7. **`miss` (`C=256`, `80.51 ms`, `3.50x` slower than `coarsened`):** Hitting the `255`-register/thread hardware limit forced `120 B` stack frames / `248 B` spill stores & loads (`80.52 MB` local spill traffic in `ncu`, `51.01%` of L1/TEX sectors) and collapsed occupancy to `16.62%` (`IPC = 0.33`). Double buffering with `BK=16` on `128x128` similarly spilled staging registers (`+20%` slower in `gemm_bench.log`).
 
 ## 12. Group Contribution & AI-Use Disclosure
 
-- **Group Contribution Statement:** Krishiv Agarwal did all work up to the initial submission build:
-  - the problem choice and data generator
-  - the FP64 CPU reference and the correctness check
-  - the benchmarking harness
-  - all five kernels (`baseline`, `coalesced`, `tiled`, `coarsened`, `miss`)
-  - the multi-GPU extension
-  - the test, benchmark and multi-GPU scripts
-  - every L4 measurement and profile under `results/`
-  - the README and report
+- **Group Contribution Statement:** Krishiv Agarwal built the initial framework and baseline pipeline:
+  - the problem choice and deterministic data generator (`src/common.cuh`)
+  - the FP64 CPU reference and correctness harness (`src/reference.hpp`, `src/main.cu`)
+  - V0–V4 kernels (`baseline`, `coalesced`, `tiled`, `coarsened`, `miss`) and the multi-GPU extension
+  - the correctness, benchmark, and multi-GPU scripts plus V0–V4 Nsight Compute profiles
 
-  Colin Keller is responsible for the remaining work from that point on. The file-level ownership is listed in [CONTRIBUTIONS.md](CONTRIBUTIONS.md).
+  Colin Keller built the high-performance V5–V7 kernels (`regtile`, `warptile` ported from his Lab 3 v4 kernel, `hybrid`), the `gemm_bench` cuBLAS comparison and tile sweep, the HiPerGator L4 batch script, and the corresponding report/README sections. File-level ownership is listed in [CONTRIBUTIONS.md](CONTRIBUTIONS.md).
 
 | Team Member | Tool | What it contributed | How it was verified |
 | --- | --- | --- | --- |

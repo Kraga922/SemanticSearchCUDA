@@ -2,8 +2,6 @@
 #SBATCH --job-name=gpu_lab4
 #SBATCH --output=gpu_lab4_%j.out
 #SBATCH --error=gpu_lab4_%j.err
-#SBATCH --mail-type=END,FAIL
-#SBATCH --mail-user=kellerc@ufl.edu
 #SBATCH --account=eel4930
 #SBATCH --qos=eel4930
 #SBATCH --partition=hpg-turin
