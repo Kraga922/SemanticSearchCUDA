@@ -32,6 +32,6 @@
 | `bench/gemm_bench.cu` | Colin Keller | Separate tool: warptile sweep (18 configs), combo group (16 configs), cuBLAS SGEMM reference (strict FP32) | Verified on L4 (`results/gemm_bench.csv`, `results/gemm_bench.log`) |
 | `scripts/sbatch_script.sh` | Colin Keller | HiPerGator L4 job: quick check, `make test`, benchmarks, `gemm_bench`, multi-GPU, `ptxas`, `ncu` | Verified on L4 (`results/` logs and CSVs) |
 | `Makefile`, `src/kernels.cuh`, `src/main.cu`, `scripts/run_multigpu.sh`, `.gitignore`, `.gitattributes` | Colin Keller | Wiring for the new kernels (`SRCS`, interface, registry, multi-GPU kernel list), LF script enforcement, and the `make bench` target | Verified on L4 |
-| `README.md`, `REPORT.md` | Colin Keller | V5–V7 kernel docs/analysis, `gemm_bench` cuBLAS comparison & tile sweep, NCU/ptxas/multi-GPU updates, AI disclosure (`README.md` §12) | Verified against L4 `results/` |
+| `README.md`, `REPORT.md` | Colin Keller | V5–V7 kernel docs/analysis, `gemm_bench` cuBLAS comparison & tile sweep, NCU/ptxas/multi-GPU updates, AI disclosure (`README.md`) | Verified against L4 `results/` |
 
 The `warptile` template is adapted from Colin Keller's own Lab 3 (MLP option) v4 warp-tiled kernel, written earlier in this course. The changes are listed in the header of `src/warptile.cuh`.
