@@ -90,11 +90,4 @@ Consolidated L4 evidence lives in `results/` (`correctness.log`, `sanitizer_memc
 
 **See [REPORT.md](REPORT.md) for all verification results, optimization log, hand-computed arithmetic intensity, throughput/occupancy/NCU analysis, unsuccessful experiments, and 2-GPU strong scaling.**
 
-## Group Contributions & AI-Use Disclosure
 
-Krishiv Agarwal built the problem setup and deterministic data generator (`src/common.cuh`), the FP64 CPU reference and correctness check (`src/reference.hpp`), the unified single/multi-GPU CLI harness (`src/main.cu`), kernels V0–V4 (`baseline`, `coalesced`, `tiled`, `coarsened`, `miss`), the automation scripts (`scripts/run_{correctness,benchmarks,multigpu}.sh`), and the initial V0–V4 L4 profiles. Colin Keller built kernels V5–V7 (`regtile`, `warptile` ported from his Lab 3 v4 kernel in `src/warptile.cuh`, `hybrid`), the separate `gemm_bench` tile sweep and strict-FP32 cuBLAS comparison (`bench/gemm_bench.cu`), `scripts/sbatch_script.sh`, and the V5–V7 L4 profiling and report sections. Per-file ownership is recorded in [CONTRIBUTIONS.md](CONTRIBUTIONS.md).
-
-| Team Member | Tool | What it contributed | How it was verified |
-| --- | --- | --- | --- |
-| Krishiv Agarwal | `[TO BE COMPLETED BY KRISHIV]` | `[TO BE COMPLETED BY KRISHIV]` | `[TO BE COMPLETED BY KRISHIV]` |
-| Colin Keller | Claude Code (Anthropic, Claude Opus 5.5) | Helped review the existing code and docs, and helped write the `regtile`, `warptile` (ported from Colin's Lab 3) and `hybrid` kernels, the `gemm_bench` cuBLAS comparison and the L4 job script. | All new kernels pass the FP64 correctness check and `compute-sanitizer`; final numbers come from the L4 run. |
