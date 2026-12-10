@@ -1,3 +1,0 @@
-# Shell scripts must keep LF endings: bash on the Linux L4 nodes rejects CRLF
-# (`set: pipefail: invalid option name`, job 54473205).
-*.sh text eol=lf

@@ -16,7 +16,7 @@ This workload maps naturally onto an NVIDIA L4 (`sm_89`, 58 SMs, 300.05 GB/s DRA
 
 ## 2. CPU Reference, Naive Baseline, and Build Configuration
 
-Our ground-truth reference (`src/reference.hpp`) computes $S_{\text{ref}} = Q D^T$ in FP64 (`double`) using cache-blocked loops (64x64 blocks in $J$ and $K$) without external math libraries. Both single-threaded CPU execution and 4-thread OpenMP execution (`OMP_NUM_THREADS=4`) are timed. When $Q \cdot D \cdot K \le 4 \times 10^9$, the harness checks all $Q$ rows (`full` mode); for larger sizes, it checks a seeded subset of 256 rows (`subset` mode) and scales CPU time by $Q/256$.
+Our ground-truth reference (`src/reference.hpp`) computes $S_{\text{ref}} = Q D^T$ in FP64 (`double`) using cache-blocked loops (64x64 blocks in $J$ and $K$) without external math libraries. Both single-threaded CPU execution and 4-thread OpenMP execution (`OMP_NUM_THREADS=4`) are timed. When $Q \cdot D \cdot K \le 4 \times 10^9$, the harness checks all $Q$ rows (`full` mode). For larger sizes, it checks a seeded subset of 256 rows (`subset` mode) and scales CPU time by $Q/256$.
 
 The naive GPU baseline (`src/kernel_baseline.cu`, V0) assigns one thread per output score using a 32x8 block (256 threads) directly on the row-major `Q` (`Q x K`) and `D` (`D x K`) layouts. With `threadIdx.x` mapped to document index `j`, writes to `S[i*D + j]` are coalesced and reads of `Q[i*K + k]` broadcast across the warp, while reads of `D[j*K + k]` step by stride `K` between adjacent threads. The kernel uses `fmaf`, `__restrict__`, and `size_t` indexing, serving as a fair, unhandicapped baseline for the natural document-per-row embedding layout.
 
@@ -49,18 +49,18 @@ All kernel timings use per-launch `cudaEvent_t` timers with `cudaDeviceSynchroni
 
 | Ver. | Variant & Change | Hypothesis | Before (ms) | After (ms) | Step / Total Speedup | Check | Outcome |
 | --- | --- | --- | ---: | ---: | --- | --- | --- |
-| V0 | `baseline` (`32x8`) | Baseline on natural `D x K` layout | N/A | 175.4787 | 1.00x / 1.00x | PASS | Stride-`K` reads saturate L1/TEX at 97.3%; IPC 0.11 |
-| V1 | `coalesced` (`D -> D_T`) | Padded `[32][33]` transpose makes `D_T` reads contiguous along `D` | 175.4787 | 46.0093 | 3.81x / 3.81x | PASS | L1/TEX drops to 52.9%; kernel hits 286.9 GB/s DRAM |
-| V2 | `tiled` (`32x32` smem) | Caching `32x32` tiles in smem cuts global reads by ~32x | 46.0093 | 30.7957 | 1.49x / 5.70x | PASS | DRAM traffic falls to 41.3%; SM throughput hits 80.5% |
+| V0 | `baseline` (`32x8`) | Baseline on natural `D x K` layout | N/A | 175.4787 | 1.00x / 1.00x | PASS | Stride-`K` reads saturate L1/TEX at 97.3%, IPC 0.11 |
+| V1 | `coalesced` (`D -> D_T`) | Padded `[32][33]` transpose makes `D_T` reads contiguous along `D` | 175.4787 | 46.0093 | 3.81x / 3.81x | PASS | L1/TEX drops to 52.9%, kernel hits 286.9 GB/s DRAM |
+| V2 | `tiled` (`32x32` smem) | Caching `32x32` tiles in smem cuts global reads by ~32x | 46.0093 | 30.7957 | 1.49x / 5.70x | PASS | DRAM traffic falls to 41.3%, SM throughput hits 80.5% |
 | V3 | `coarsened` (`32x128`, `C=4`) | Reusing `Q` in registers across 4 cols cuts smem loads/FMA 2.0 to 1.25 | 30.7957 | 22.9960 | 1.34x / 7.63x | PASS | 0 spills (54 regs), IPC 0.97, balanced 74.5% SM/mem |
 | V4 | `miss` (`C=256`, `<8,2,16,256>`) | Extreme coarsening intended to spill registers and drop occupancy | 22.9960 | 80.5118 | 0.29x / 2.18x | PASS | Hits 255-reg cap, 80.5 MB local spills, 16.6% occ |
-| V5 | `regtile` (`128x128`, `8x8` reg, `float4`) | `8x8` 2D register tile + `float4` cuts smem loads/FMA to 0.25 with 64-way ILP | 22.9960 | 5.0893 | 4.52x / 34.48x | PASS | IPC jumps to 2.41 (127 regs, 0 spills); DRAM-bound at 84.9% |
+| V5 | `regtile` (`128x128`, `8x8` reg, `float4`) | `8x8` 2D register tile + `float4` cuts smem loads/FMA to 0.25 with 64-way ILP | 22.9960 | 5.0893 | 4.52x / 34.48x | PASS | IPC jumps to 2.41 (127 regs, 0 spills), DRAM-bound at 84.9% |
 | V6 | `warptile` (`64x32` warp tile, Lab 3 v4) | Smaller `64x32` warp footprint cuts smem wavefronts 1.5x | 5.0893 | 4.6019 | 1.11x / 38.13x | PASS | No real gain: 3.83 vs 3.74 ms in locked-clock `ncu` (DRAM-bound) |
-| V7 | `hybrid` (`256x128`, 2-stage smem) | Doubling `BM` halves DRAM passes over `D_T`; 2 stages hide barriers at 1 blk/SM | 4.6019 | **3.7745** | 1.22x / **46.49x** | PASS | DRAM drops to 59.4%; SM 69.5%, IPC 2.82 (`ncu` 3.27 ms) |
+| V7 | `hybrid` (`256x128`, 2-stage smem) | Doubling `BM` halves DRAM passes over `D_T`, 2 stages hide barriers at 1 blk/SM | 4.6019 | **3.7745** | 1.22x / **46.49x** | PASS | DRAM drops to 59.4%, SM 69.5%, IPC 2.82 (`ncu` 3.27 ms) |
 
 Near peak FP32 utilization, the 72 W L4 lowers its boost clock dynamically, giving V5–V7 IQRs of 0.91–1.28 ms (minima 3.64 / 3.73 / 3.13 ms). An independent 1-GPU run (`results/benchmarks.csv`) confirmed this ordering with `hybrid` reaching 3.5215 ms (49.58x over baseline 174.5959 ms). Under locked clocks (1.35 GHz) in Nsight Compute, durations confirm V7 (3.27 ms) < V5 (3.74 ms) <= V6 (3.83 ms).
 
-Across problem sizes (`97x211x131` and `1000x5000x300` in `results/benchmarks.csv`; `1000x50000x384` and `4096x32768x384` in `results/multigpu.csv`), large-tile kernels sustain 19x–46x speedups on medium and large inputs, while tiny `97x211x131` leaves most of the 58 SMs idle with `hybrid` (only 2 blocks launched):
+Across problem sizes (`97x211x131` and `1000x5000x300` in `results/benchmarks.csv`, `1000x50000x384` and `4096x32768x384` in `results/multigpu.csv`), large-tile kernels sustain 19x–46x speedups on medium and large inputs, while tiny `97x211x131` leaves most of the 58 SMs idle with `hybrid` (only 2 blocks launched):
 
 | Size (`Q x D x K`) | `baseline` | `coalesced` | `coarsened` | `regtile` | `hybrid` | Best E2E (ms) | E2E vs CPU (1T / OMP 4t) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -79,11 +79,11 @@ For `1000x50000x384`, total work is $2QDK = 3.84 \times 10^{10}$ FP32 FLOPs. Ass
 
 In `baseline` (no shared-memory reuse), each of the $5 \times 10^7$ threads requests $2K = 768$ four-byte global reads (3,072 B/thread, 153.6 GB total requested), giving a requested arithmetic intensity of $768 / 3072 = 0.25$ FLOP/B. L2 filters `Q` reads, but stride-`K` accesses on `D` fetch wasted cache sectors, so `ncu` records 104.76 GB/s × 0.18498 s = 19.38 GB of DRAM traffic ($\text{AI}_{\text{DRAM}} \approx 1.98$ FLOP/B). Adding `32x128` tiling (`coarsened`, `BK=32`, $32 \times 391 = 12,512$ blocks × 12 K-steps) reduces global requests to $(32 \times 32 + 32 \times 128) \times 4 = 20,480$ B per K-step (3.075 GB total reads), raising hand-computed read AI to $3.84 \times 10^{10} / 3.075 \times 10^9 \approx 12.49$ FLOP/B (11.71 FLOP/B with the 200 MB write to `S`), matching `ncu` DRAM traffic of 3.18 GB (12.06 FLOP/B).
 
-Register tiling (`regtile`, `warptile`, `128x128` tile) drops block rows from 32 to $\lceil 1000/128 \rceil = 8$, streaming 76.8 MB of `D_T` from DRAM 8 times (~614 MB + 200 MB write ≈ 0.81 GB; `ncu` measures 0.95 GB, $\text{AI}_{\text{DRAM}} \approx 40.4$ FLOP/B). Our final `hybrid` kernel doubles `BM` to 256, cutting `D_T` passes in half (4 passes = 307 MB + 200 MB write ≈ 0.51 GB; `ncu` measures 177.88 GB/s × 3.27 ms = 0.58 GB), yielding $\text{AI}_{\text{DRAM}} \approx 66.0$ FLOP/B. That is 33x above `baseline` and brings the kernel roughly two-thirds of the way to the L4's 101 FLOP/B roofline ridge point.
+Register tiling (`regtile`, `warptile`, `128x128` tile) drops block rows from 32 to $\lceil 1000/128 \rceil = 8$, streaming 76.8 MB of `D_T` from DRAM 8 times (~614 MB + 200 MB write ≈ 0.81 GB, `ncu` measures 0.95 GB, $\text{AI}_{\text{DRAM}} \approx 40.4$ FLOP/B). Our final `hybrid` kernel doubles `BM` to 256, cutting `D_T` passes in half (4 passes = 307 MB + 200 MB write ≈ 0.51 GB, `ncu` measures 177.88 GB/s × 3.27 ms = 0.58 GB), yielding $\text{AI}_{\text{DRAM}} \approx 66.0$ FLOP/B. That is 33x above `baseline` and brings the kernel roughly two-thirds of the way to the L4's 101 FLOP/B roofline ridge point.
 
 ### 5.2 Achieved Throughput vs. L4 Peaks and Copy Ceiling
 
-Against the NVIDIA L4 datasheet peaks (300.05 GB/s DRAM, 30,300 GFLOP/s FP32 boost) and our measured D2D `cudaMemcpyAsync` copy ceiling (229.84 GB/s, 76.61% of peak in `results/multigpu.csv`; 230.15 GB/s in `results/benchmarks.csv`), the table below summarizes 1-GPU throughput alongside `ncu`-measured DRAM bandwidth:
+Against the NVIDIA L4 datasheet peaks (300.05 GB/s DRAM, 30,300 GFLOP/s FP32 boost) and our measured D2D `cudaMemcpyAsync` copy ceiling (229.84 GB/s, 76.61% of peak in `results/multigpu.csv`, 230.15 GB/s in `results/benchmarks.csv`), the table below summarizes 1-GPU throughput alongside `ncu`-measured DRAM bandwidth:
 
 | Kernel | Median (ms) | GFLOP/s (% L4 Peak) | Min-Bytes BW (GB/s, % Peak / % Copy) | `ncu` DRAM BW (GB/s, % Peak) |
 | --- | ---: | ---: | ---: | ---: |
@@ -96,7 +96,7 @@ Against the NVIDIA L4 datasheet peaks (300.05 GB/s DRAM, 30,300 GFLOP/s FP32 boo
 | `warptile` | 4.6019 | 8344.46 (27.54%) | 60.48 (20.16% / 26.32%) | 248.30 (82.84%) |
 | `hybrid` | **3.7745** | **10173.63 (33.58%)** | 73.74 (24.58% / 32.08%) | 177.88 (59.35%) |
 
-Standalone `transpose` runs in 0.7004 ms (219.30 GB/s, 73.10% of 300 GB/s). Notice that `coalesced` reaches 286.92 GB/s in `ncu` (above the D2D copy ceiling, which pays simultaneous read+write traffic on 256 MiB) yet achieves only 2.75% of FP32 peak because its low AI (~3.08 FLOP/B) stalls on DRAM. Meanwhile, `hybrid` reaches 10.17 TFLOP/s (33.58% of the 30.3 TFLOP/s 2.04 GHz boost peak; 10.90 TFLOP/s in `results/benchmarks.csv`). At the 1.35 GHz sustained clock locked during `ncu` profiling (20.0 TFLOP/s clock-adjusted peak), `hybrid` reaches 11.7 TFLOP/s (~60% of FMA peak), while integer index math, sync barriers, and loop overhead account for the remaining gap below theoretical peak.
+Standalone `transpose` runs in 0.7004 ms (219.30 GB/s, 73.10% of 300 GB/s). Notice that `coalesced` reaches 286.92 GB/s in `ncu` (above the D2D copy ceiling, which pays simultaneous read+write traffic on 256 MiB) yet achieves only 2.75% of FP32 peak because its low AI (~3.08 FLOP/B) stalls on DRAM. Meanwhile, `hybrid` reaches 10.17 TFLOP/s (33.58% of the 30.3 TFLOP/s 2.04 GHz boost peak, 10.90 TFLOP/s in `results/benchmarks.csv`). At the 1.35 GHz sustained clock locked during `ncu` profiling (20.0 TFLOP/s clock-adjusted peak), `hybrid` reaches 11.7 TFLOP/s (~60% of FMA peak), while integer index math, sync barriers, and loop overhead account for the remaining gap below theoretical peak.
 
 ### 5.3 Theoretical Occupancy
 
@@ -125,7 +125,7 @@ We observed three instructive negative results, all preserved in the code and lo
 
 1. **Over-coarsening (`miss`, `C=256`, `results/ncu_summary.log`):** Testing a coarsening sweep in `src/kernel_coarsened.cu` showed `C=16`, `C=32`, and `C=64` compiled with 0 spills on Ada (`sm_89`), while `C=128` (168 regs, 25% occ) began slowing down (27.01 ms). At `C=256` (`<8,2,16,256>`), register demand hit the 255-register hardware limit, forcing 120 B stack frames and 248 B spill stores/loads (`80.52 MB` local spill requests in `ncu`, 51.01% of L1/TEX sectors). Occupancy collapsed to 16.62% and IPC fell to 0.33, slowing `miss` to 80.51 ms (3.50x slower than `coarsened`).
 2. **Warp tiling alone (`warptile`, `results/ncu_warptile.log`):** Porting Colin's Lab 3 v4 warp-tiled layout reduced shared-memory wavefronts per FMA by 1.5x (L1/TEX 52.54% to 50.04%). Under locked `ncu` clocks, however, `warptile` ran 2% slower than `regtile` (3.83 vs 3.74 ms). Because `regtile` was already DRAM-bound (84.89% DRAM), saving shared-memory bandwidth did not address the active bottleneck.
-3. **Double buffering with `BK=16` (`results/gemm_bench.log`):** On a 128x128 tile, staging two `BK=16` tiles requires 16 registers per thread, spilling 104–176 B under the 128-register cap and slowing the kernel by ~20% (5.06 ms to 6.08 ms at default size; 13.61 ms to 16.75 ms at `4096x32768x384`). Double buffering only paid off at `BK=8` with 0 spills on `256x128` (`hybrid`), where 1 block/SM otherwise stalled on barriers.
+3. **Double buffering with `BK=16` (`results/gemm_bench.log`):** On a 128x128 tile, staging two `BK=16` tiles requires 16 registers per thread, spilling 104–176 B under the 128-register cap and slowing the kernel by ~20% (5.06 ms to 6.08 ms at default size, 13.61 ms to 16.75 ms at `4096x32768x384`). Double buffering only paid off at `BK=8` with 0 spills on `256x128` (`hybrid`), where 1 block/SM otherwise stalled on barriers.
 
 ## 6. Library Comparison (cuBLAS) and Tile Sweep
 
