@@ -4,6 +4,7 @@ gemm_bench
 src/*.o
 *.o
 *.ncu-rep
+runs
 
 # Large Nsight Compute binary profiles (>100 MB); text summaries (results/ncu_*.log) are kept
 results/*.ncu-rep
